@@ -1,0 +1,7 @@
+youtube-tv InnerTube client, Copyright (C) 2026 BlackBearReloaded, GPL-3.0-or-later.
+Taken from ytps5: https://github.com/haasele/ytps5 (commit 9d507d8, 2026-10-12), src/yt and third_party/yyjson.
+
+Used here for: InnerTube browse/search/playlist/player requests, URL deciphering and TV-code sign-in (yt/auth.cpp).
+yyjson (MIT, third_party/yyjson/LICENSE) parses the responses.
+Changed here: requests no longer carry YouTube's public web key, it is not needed.
+Changed here: the saved sign-in is encrypted (src/secret.cpp), and the log no longer names what was searched or opened.

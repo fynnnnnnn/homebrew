@@ -1,0 +1,18 @@
+# Compiler and SDK (more than 1 GB, only needed for building)
+/_toolchain/
+build/
+__pycache__/
+# The payloads themselves are in the "payloads" release
+/dist/
+*.elf
+# Never publish: sign-ins, keys, console data and Sony files
+auth.json
+access.txt
+.env*
+*.pem
+*.key
+*.pfx
+*.log
+*.sprx
+*.prx
+*.pkg

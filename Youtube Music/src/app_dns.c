@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "app_dns.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <time.h>
+#ifdef _WIN32
+#define close_fd(s) closesocket((SOCKET)(s))
+#else
+#include <sys/time.h>
+#include <unistd.h>
+#define close_fd(s) close(s)
+#endif
+
+int app_dns_wants(const char *name) {
+    static const char *const zones[] = {"youtube.com", "youtu.be", "googleapis.com", "googlevideo.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "accounts.google.com"};
+    const size_t n = strlen(name);
+    for (size_t i = 0; i < sizeof zones / sizeof zones[0]; i++) {
+        const size_t z = strlen(zones[i]);
+        if (n >= z && !strcasecmp(name + n - z, zones[i]) && (n == z || name[n - z - 1] == '.')) return 1;
+    }
+    return 0;
+}
+
+// Position behind a name in the answer, -1 when it runs past the packet
+static int skip_name(const unsigned char *p, int n, int at) {
+    while (at < n) {
+        const int c = p[at];
+        if (!c) return at + 1;
+        if ((c & 0xc0) == 0xc0) return at + 2 <= n ? at + 2 : -1;
+        if (c & 0xc0) return -1;
+        at += c + 1;
+    }
+    return -1;
+}
+
+int app_dns_query(uint32_t server, int port, const char *name, uint32_t *address) {
+    unsigned char q[300], r[1500];
+    static unsigned counter;
+    const unsigned id = ((unsigned)time(NULL) * 2654435761u >> 12 ^ (unsigned)clock() ^ ++counter * 40503u) & 0xffff;
+    memset(q, 0, 12);
+    q[0] = (unsigned char)(id >> 8);
+    q[1] = (unsigned char)id;
+    q[2] = 1; // recursion wanted
+    q[5] = 1; // one question
+    int len = 12;
+    for (const char *s = name; *s;) {
+        const char *dot = strchr(s, '.');
+        const size_t k = dot ? (size_t)(dot - s) : strlen(s);
+        if (!k || k > 63 || len + (int)k + 6 > (int)sizeof q) return -1;
+        q[len++] = (unsigned char)k;
+        memcpy(q + len, s, k);
+        len += (int)k;
+        s += k;
+        if (*s) s++;
+    }
+    static const unsigned char tail[5] = {0, 0, 1, 0, 1}; // end of the name, type A, class IN
+    memcpy(q + len, tail, 5);
+    len += 5;
+
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons((unsigned short)port);
+    to.sin_addr.s_addr = server;
+    const int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return -1;
+#ifdef _WIN32
+    const DWORD wait = 1500;
+#else
+    const struct timeval wait = {1, 500000};
+#endif
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&wait, sizeof wait);
+    int result = -1;
+    if (!connect(fd, (struct sockaddr *)&to, sizeof to)) { // connected: only answers of this server arrive
+        for (int attempt = 0; attempt < 2 && result == -1; attempt++) {
+            if (send(fd, (const char *)q, (size_t)len, 0) != len) continue;
+            const int n = (int)recv(fd, (char *)r, sizeof r, 0);
+            // same id, answer bit, no error, same question
+            if (n < len || r[0] != q[0] || r[1] != q[1] || !(r[2] & 0x80)) continue;
+            if ((r[3] & 15) || memcmp(r + 12, q + 12, (size_t)len - 12)) { result = -2; break; }
+            int at = len;
+            const int answers = r[6] << 8 | r[7];
+            result = -2;
+            for (int i = 0; i < answers; i++) {
+                at = skip_name(r, n, at);
+                if (at < 0 || at + 10 > n) break;
+                const int type = r[at] << 8 | r[at + 1], size = r[at + 8] << 8 | r[at + 9];
+                at += 10;
+                if (at + size > n) break;
+                if (type == 1 && size == 4 && r[at] != 0 && r[at] != 127) { // 0.0.0.0 and 127.x mean blocked
+                    memcpy(address, r + at, 4);
+                    result = 0;
+                    break;
+                }
+                at += size;
+            }
+        }
+    }
+    close_fd(fd);
+    return result;
+}
+
+static uint32_t router(void) {
+    char text[64] = "";
+    struct in_addr a;
+    FILE *f = fopen("/data/ytmusic/dns.txt", "r");
+    if (f) {
+        if (!fgets(text, sizeof text, f)) text[0] = 0;
+        fclose(f);
+        text[strcspn(text, " \t\r\n")] = 0;
+        if (inet_pton(AF_INET, text, &a) == 1) return a.s_addr;
+    }
+    // our own address on the home network (a "connected" UDP socket reveals it, nothing is sent), and its .1
+    const int s = (int)socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return 0;
+    struct sockaddr_in to, me;
+    memset(&to, 0, sizeof to);
+    memset(&me, 0, sizeof me);
+    to.sin_family = AF_INET;
+    to.sin_port = htons(53);
+    to.sin_addr.s_addr = htonl(0x08080808);
+    socklen_t n = sizeof me;
+    uint32_t out = 0;
+    if (!connect(s, (struct sockaddr *)&to, sizeof to) && !getsockname(s, (struct sockaddr *)&me, &n) && me.sin_addr.s_addr)
+        out = htonl((ntohl(me.sin_addr.s_addr) & 0xffffff00u) | 1);
+    close_fd(s);
+    return out;
+}
+
+// Answers are kept for ten minutes, and only one question is asked at a time: a home router drops a burst of them,
+// and every dropped one costs a timeout.
+int app_dns_lookup(const char *name, uint32_t *address) {
+    static struct { char name[128]; uint32_t address; time_t until; } known[64];
+    static unsigned next;
+    static uint32_t server;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (strlen(name) >= sizeof known[0].name) return -1;
+    pthread_mutex_lock(&lock);
+    const time_t now = time(NULL);
+    int result = -1;
+    for (unsigned i = 0; i < 64 && result; i++)
+        if (known[i].until > now && !strcasecmp(known[i].name, name)) { *address = known[i].address; result = 0; }
+    if (result) {
+        if (!server) server = router();
+        if (server) result = app_dns_query(server, 53, name, address);
+        if (!result) {
+            strcpy(known[next].name, name);
+            known[next].address = *address;
+            known[next].until = now + 600;
+            next = (next + 1) % 64;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return result;
+}

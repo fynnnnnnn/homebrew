@@ -1,0 +1,21 @@
+{
+  "name": "fynnnnnnn Homebrew",
+  "icons_url": "icons.json",
+  "payloads": [
+    {
+      "id": "ytmusic",
+      "name": "YT Music",
+      "filename": "ytmusic_v1.6.0.elf",
+      "url": "https://github.com/fynnnnnnn/homebrew/releases/download/payloads/ytmusic_v1.6.0.elf",
+      "source": "https://github.com/fynnnnnnn/homebrew/tree/main/Youtube%20Music",
+      "description": "YouTube Music in the background, even while you play. Control it from your phone, a PC or the PS5 at http://<PS5-IP>:9301. No kstuff or ShadowMount needed. Tested on FW 14.40.",
+      "last_update": "2026-12-26",
+      "version": "v1.6.0",
+      "category": "Media",
+      "checksum": "a3323dbf8a30b6da86ce931b7054e7d4fdf2d575938e0873c7ac0a79b16a9418",
+      "author": "fynnnnnnn",
+      "details_url": "https://raw.githubusercontent.com/fynnnnnnn/homebrew/main/Youtube%20Music/README.md",
+      "icon_key": "eb678fa2d67fdc111fdab87f3b5c0a0fa387ab5d8f2b53f31da87098f4391651"
+    }
+  ]
+}

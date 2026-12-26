@@ -1,0 +1,2 @@
+QR Code generator library (C), Project Nayuki, MIT License.
+https://github.com/nayuki/QR-Code-generator, tag v1.8.0, c/qrcodegen.c and c/qrcodegen.h, unmodified.

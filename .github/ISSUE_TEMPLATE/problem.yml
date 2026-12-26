@@ -1,0 +1,25 @@
+name: Something does not work
+description: Tell me what broke, so that Claude can fix it and I can take the credit
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! For security problems please use [SECURITY.md](https://github.com/fynnnnnnn/homebrew/blob/main/SECURITY.md) instead.
+  - type: input
+    id: payload
+    attributes: { label: Payload and version, placeholder: YT Music 1.5.1 }
+    validations: { required: true }
+  - type: input
+    id: firmware
+    attributes: { label: Firmware and console, placeholder: "14.40, PS5 Slim" }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what did you expect?", placeholder: "I pressed ... and then ..." }
+    validations: { required: true }
+  - type: textarea
+    id: more
+    attributes:
+      label: Messages or pictures
+      description: Any message on the screen helps. For sound problems also the text under Settings → Audio output. Please do not post complete log files, they can contain what you searched for and played.

@@ -1,0 +1,8 @@
+{
+  "id": "ytmusic",
+  "name": "YT Music",
+  "version": "1.6.0",
+  "elf": "ytmusic.elf",
+  "category": "Media",
+  "description": "YouTube Music in the background, even while you play. Control it from your phone, a PC or the PS5 at http://<PS5-IP>:9301. No kstuff or ShadowMount needed. Tested on FW 14.40."
+}
