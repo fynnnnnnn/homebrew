@@ -8,7 +8,7 @@ export LLVM_CONFIG=/clang64/bin/llvm-config
 O=build/$1; mkdir -p "$O"
 WIN_PY=$(ls -d /c/Users/*/AppData/Local/Programs/Python/Python3*/python.exe | head -1)
 "$WIN_PY" tools/gen.py
-APP=(main lang player catalog covers curl_pool sidecard homeapp account source decode netcheck secret access)
+APP=(main web api access account catalog console covers curl_pool decode homeapp json lang netcheck player secret source)
 YT=(types http innertube decipher log auth)
 INC=(-Isrc -Ibuild/gen -Ivendor/yt)
 # the audio worker is reused by the next start as long as its sources are the same
@@ -16,7 +16,9 @@ WORKER_ID=-DWORKER_BUILD=0x$(cat vendor/shell/worker.cpp vendor/shell/protocol.h
 CXXF=("$WORKER_ID" -std=c++20 -O2 -ffunction-sections -fdata-sections -Wall)
 pids=()
 bg() { "$@" & pids+=($!); }
-vendored() { [ "$1" -nt "$2" ] || { shift 2; bg "$@"; }; } # vendored <object> <source> <command...>
+# vendored <object> <source> <command...>: these rarely change, so only when the source or a header is newer
+vendored() { [ "$1" -nt "$2" ] && [ -z "$(find vendor/yt -name '*.h*' -newer "$1" -print -quit)" ] || { shift 2; bg "$@"; }; }
+objects() { printf "$O/%s.o\n" "$@"; }
 join() { for p in "${pids[@]}"; do wait "$p"; done; pids=(); }
 
 if [ "$1" = ps5 ]; then
@@ -43,7 +45,8 @@ if [ "$1" = ps5 ]; then
   for f in "${YT[@]}"; do vendored "$O/yt_$f.o" "vendor/yt/yt/$f.cpp" "$CXX" "${CXXF[@]}" "${INC[@]}" -c "vendor/yt/yt/$f.cpp" -o "$O/yt_$f.o"; done
   join
   # 3. link
-  "$CXX" "$O"/*.o -L"$F/lib" -L"$P/lib" -Wl,--start-group -lavformat -lavcodec -lswresample -lavutil -lcurl -lpsl -lssl -lcrypto -lzstd -lz -liconv -Wl,--end-group \
+  # console_curl first: its gmtime_r has to be known before the one of the C library is looked for
+  "$CXX" $(objects console_curl app_dns yyjson qrcodegen worker_blob pt loader injector remote_call shell_host "${APP[@]}" audio_out http_curl "${YT[@]/#/yt_}") -L"$F/lib" -L"$P/lib" -Wl,--start-group -lavformat -lavcodec -lswresample -lavutil -lcurl -lpsl -lssl -lcrypto -lzstd -lz -liconv -Wl,--end-group \
     -lkernel_sys -lSceLibcInternal -lSceNet -lSceSystemService -lSceAppInstUtil -lc++ -lc++abi -Wl,--wrap=fcntl -Wl,--gc-sections -Wl,--icf=safe -o "$O/ytmusic.elf"
   "$S/prospero-strip" --strip-all "$O/ytmusic.elf"
   cp "$O/ytmusic.elf" ytmusic.elf
@@ -59,6 +62,6 @@ else
   vendored "$O/yyjson.o" vendor/yt/third_party/yyjson/yyjson.c clang -O2 -Ivendor/yt -c vendor/yt/third_party/yyjson/yyjson.c -o "$O/yyjson.o"
   bg clang -O2 -c vendor/qrcodegen/qrcodegen.c -o "$O/qrcodegen.o"
   join
-  clang++ -static "$O"/*.o -L"$F/lib" -lavformat -lavcodec -lswresample -lavutil -lws2_32 -lbcrypt -o "$O/ytmusic-host.exe"
+  clang++ -static $(objects "${APP[@]}" curl_shim http_host audio_null yyjson qrcodegen "${YT[@]/#/yt_}") -L"$F/lib" -lavformat -lavcodec -lswresample -lavutil -lws2_32 -lbcrypt -o "$O/ytmusic-host.exe"
   ls -la "$O/ytmusic-host.exe"
 fi

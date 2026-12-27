@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "api.h"
+#include "access.h"
+#include "account.h"
+#include "catalog.h"
+#include "console.h"
+#include "covers.h"
+#include "files.h"
+#include "homeapp.h"
+#include "json.h"
+#include "lang.h"
+#include "netcheck.h"
+#include "player.h"
+#include "yt/log.hpp"
+#include "web_ui.gen.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
+
+namespace {
+std::string language_file;
+std::atomic<int> card_state{0}, card_opened{0}, icon_loaded{0}, console_clicks{0}; // card_state: 0 not yet, 1 sent, -1 not available
+std::mutex info_mutex; // protects the rest
+std::string audio_info, net_problem, page_error;
+bool audio_ok = false;
+
+web::Reply json_reply(const std::string &body) { return {200, body, "application/json; charset=utf-8"}; }
+web::Reply html_reply(const std::string &body) { return {200, body, "text/html; charset=utf-8"}; }
+const char *yes_no(bool b) { return b ? "true" : "false"; }
+
+std::string field(yyjson_val *o, const char *name, size_t most) { return json::str(yyjson_obj_get(o, name)).substr(0, most); }
+std::string id_field(yyjson_val *o, const char *name) { return source_id(field(o, name, 161)); }
+bool is_song(const std::string &id) { return id.size() == 11; }
+Track track_field(yyjson_val *o, const char *id) { return {id_field(o, id), field(o, "title", 200), field(o, "artist", 200), field(o, "length", 12)}; }
+
+// Error texts of the page can hold its address: that stays out of the log
+std::string without_addresses(std::string s) {
+    for (size_t p = 0; (p = s.find("http", p)) != std::string::npos; p += 6) {
+        const size_t e = s.find_first_of(" )\n", p);
+        s.replace(p, (e == std::string::npos ? s.size() : e) - p, "(page)");
+    }
+    return s;
+}
+// After a search without an answer: does the DNS block YouTube? Common with the DNS servers used for jailbreaks.
+void probe_network() {
+    static std::atomic<bool> busy{false};
+    if (busy.exchange(true)) return;
+    std::thread([] {
+        const NetCheck n = net_check();
+        std::string text;
+        if (n.kind == NetCheck::offline) text = L("Kein Internet: die Konsole erreicht keinen Namen im Netz.", "No Internet: the console cannot resolve any name.");
+        else if (n.kind == NetCheck::dns_blocked) {
+            text = L("Der DNS der Konsole blockiert YouTube: ", "The console's DNS is blocking YouTube: ");
+            for (size_t i = 0; i < n.blocked.size(); i++) text += (i ? ", " : "") + n.blocked[i];
+        }
+        { std::lock_guard<std::mutex> l(info_mutex); net_problem = text; }
+        if (!text.empty()) yt::log::line("net: %s", text.c_str());
+        busy = false;
+    }).detach();
+}
+// Puts a list into the queue, from index on. If it is still loading, the rest follows.
+// clicked: the song the page showed at index. The list may have changed since, so this song counts, not the number.
+bool play_list(const std::string &id, size_t index, bool shuffled, const Track &clicked) {
+    const auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    if (id.empty()) return false;
+    ListState list;
+    for (int i = 0; i < 80; i++) { // started directly, without opening its page: wait for the first songs
+        if (!list_state(id, list)) list_json(id, 0, false);
+        else if (list.done || (list.tracks.size() > index && (clicked.id.empty() || list.tracks[index].id == clicked.id))) break;
+        wait(150);
+    }
+    if (list.tracks.empty()) return false;
+    if (!clicked.id.empty() && (index >= list.tracks.size() || list.tracks[index].id != clicked.id)) {
+        const auto it = std::find_if(list.tracks.begin(), list.tracks.end(), [&](const Track &t) { return t.id == clicked.id; });
+        index = std::min(index, list.tracks.size());
+        if (it != list.tracks.end()) index = size_t(it - list.tracks.begin());
+        else list.tracks.insert(list.tracks.begin() + long(index), clicked); // no longer in the list
+    }
+    const unsigned token = player::play(list.tracks, list.title, index, shuffled);
+    if (!list.done) std::thread([id, token, wait] {
+        ListState all;
+        for (int i = 0; i < 240 && list_state(id, all) && !all.done; i++) wait(500);
+        player::extend(token, all.tracks);
+    }).detach();
+    return true;
+}
+
+std::string status(bool console) { // what the page asks for every second
+    std::lock_guard<std::mutex> l(info_mutex);
+    std::string s = std::string(",\"version\":") + json_quote(kVersion) + ",\"lang\":\"" + ui_code() + "\",\"lang_set\":\"" + ui_choice() + "\",\"audio_ok\":" + yes_no(audio_ok) + ",\"audio\":" + json_quote(audio_info) +
+        ",\"card\":[" + std::to_string(card_state) + "," + std::to_string(icon_loaded) + "," + std::to_string(card_opened) + "," + std::to_string(console_clicks) + "],\"tile\":" + json_quote(home_app_state()) +
+        ",\"js\":" + json_quote(page_error) + ",\"net\":" + json_quote(net_problem) + ",\"account\":" + account_json();
+    if (console) s += std::string(",\"console\":true,\"ask\":") + yes_no(access_needed()) + ",\"pair\":" + json_quote(access_code());
+    return player::status(s);
+}
+web::Reply search(const std::string &words, const std::string &filter) {
+    if (words.empty()) return json_reply("{\"error\":\"\",\"shelves\":[]}");
+    bool found = false;
+    const std::string answer = catalog_search(words, filter, found);
+    if (!found) probe_network();
+    else { std::lock_guard<std::mutex> l(info_mutex); net_problem.clear(); }
+    return json_reply(answer);
+}
+web::Reply picture(const std::string &url, int size) {
+    const auto data = cover_get(url, size);
+    if (!data) return {404, "no picture"};
+    const char *type = data->compare(0, 4, "\x89PNG") == 0 ? "image/png" : data->compare(0, 4, "RIFF") == 0 ? "image/webp" : "image/jpeg";
+    return {200, *data, type, "public, max-age=604800, immutable"};
+}
+
+const web::Reply kNotPaired{401, "this device has to enter the code first"};
+
+web::Reply get(const web::Request &q, bool allowed) {
+    const std::string &p = q.path;
+    // For everybody: without them a new device could not even ask for the code
+    if (p == "/") {
+        if (q.query == "card=1") { card_opened++; yt::log::line("control center card opened"); }
+        return html_reply(std::string((const char *)WEB_UI, sizeof WEB_UI));
+    }
+    if (p == "/app") return html_reply(app_page(web::lan_ip(), kHttpPort, q.console && access_needed() ? access_code() : ""));
+    if (p == "/icon.png") { icon_loaded++; return {200, app_icon_png(), "image/png"}; }
+    if (!allowed) return kNotPaired;
+
+    if (p == "/api/status") return json_reply(status(q.console));
+    if (p == "/api/queue") return json_reply(player::queue_page());
+    if (p == "/api/page") return json_reply(catalog_page(q.arg("id", 160), q.arg("p", 600)));
+    if (p == "/api/search") return search(q.arg("q", 200), q.arg("f", 12));
+    if (p == "/img") return picture(q.arg("u", 700), atoi(q.arg("s", 4).c_str()));
+    if (p == "/api/artists") {
+        const std::string id = source_id(q.arg("id", 32));
+        return json_reply(is_song(id) ? catalog_artists(id) : "[]");
+    }
+    if (p == "/api/list") {
+        const std::string id = source_id(q.arg("id", 160));
+        if (id.empty()) return {400, "id"};
+        return json_reply(list_json(id, size_t(strtoul(q.arg("from", 8).c_str(), nullptr, 10)), q.arg("reload", 1) == "1"));
+    }
+    return {404, "not found"};
+}
+
+web::Reply pair(yyjson_val *r) {
+    std::string key;
+    const int wait = access_pair(field(r, "code", 12), key);
+    if (wait) return json_reply("{\"ok\":false,\"wait\":" + std::to_string(std::max(0, wait)) + "}");
+    web::Reply reply = json_reply("{\"ok\":true}");
+    reply.cookie = "ytmusic=" + key;
+    return reply;
+}
+web::Reply add_to_playlist(yyjson_val *r) {
+    const std::string list = id_field(r, "list"), id = id_field(r, "id");
+    std::string error;
+    const bool added = !list.empty() && is_song(id) && account_add_to_playlist(list, id, error);
+    if (added) catalog_forget_list(list);
+    return json_reply(std::string("{\"ok\":") + yes_no(added) + ",\"error\":" + json_quote(error) + "}");
+}
+bool change_access(yyjson_val *r) {
+    yyjson_val *ask = yyjson_obj_get(r, "ask");
+    if (yyjson_is_bool(ask)) return access_need(yyjson_get_bool(ask));
+    return yyjson_get_bool(yyjson_obj_get(r, "forget")) && access_forget_devices();
+}
+bool choose_language(const std::string &code) {
+    if (!ui_choose(code.c_str())) return false;
+    store_file(language_file, code);
+    catalog_forget_all();
+    return true;
+}
+bool play_song(const Track &t, const std::string &where) {
+    if (!is_song(t.id)) return false;
+    player::add(t, where == "next" ? player::Where::next : where == "end" ? player::Where::end : player::Where::now);
+    return true;
+}
+web::Reply post(const web::Request &q, bool allowed) {
+    const std::string &p = q.path;
+    const json::Doc d(q.body);
+    yyjson_val *r = d.root();
+    if (!r) return {400, "invalid JSON"};
+    if (p == "/api/pair") return pair(r);
+    if (!allowed) return kNotPaired;
+    if (p == "/api/addto") return add_to_playlist(r);
+
+    const auto number = [r](const char *name) { return int(yyjson_get_int(yyjson_obj_get(r, name))); };
+    bool ok = false;
+    if (p == "/api/action") ok = player::action(field(r, "action", 16), number("value"));
+    else if (p == "/api/play") ok = play_song(track_field(r, "id"), field(r, "where", 8));
+    else if (p == "/api/playlist") ok = play_list(id_field(r, "id"), size_t(std::max(0, number("index"))), yyjson_get_bool(yyjson_obj_get(r, "shuffle")), track_field(r, "song"));
+    else if (p == "/api/access") ok = q.console && change_access(r); // a paired phone could otherwise let everyone in
+    else if (p == "/api/language") ok = choose_language(field(r, "lang", 4));
+    else if (p == "/api/card") ok = api_card(L("Musik auswählen und steuern", "Choose and control your music"));
+    else if (p == "/api/login") { account_login(); ok = true; }
+    else if (p == "/api/logout") { account_logout(); catalog_forget_account(); ok = true; }
+    else if (p == "/api/oops") { // an error in the page's own script
+        std::lock_guard<std::mutex> l(info_mutex);
+        page_error = without_addresses(field(r, "text", 400));
+        yt::log::line("page error: %s", page_error.c_str());
+        ok = true;
+    }
+    if (ok) return json_reply("{\"ok\":true}");
+    return {400, L("Ungültige Anfrage", "Invalid request")};
+}
+} // namespace
+
+void api_start(const std::string &data_dir) {
+    language_file = data_dir + "/language.txt";
+    ui_choose(load_file(language_file, 8).substr(0, 2).c_str());
+}
+void api_audio(bool ok, const std::string &info) {
+    std::lock_guard<std::mutex> l(info_mutex);
+    audio_ok = ok;
+    audio_info = info;
+}
+bool api_card(const std::string &text) {
+    const bool ok = card_notice(text, kHttpPort);
+    card_state = ok ? 1 : -1;
+    return ok;
+}
+web::Reply api_answer(const web::Request &q) {
+    if (q.post && q.console) console_clicks++;
+    const bool allowed = q.console || access_allowed(q.cookies);
+    return q.post ? post(q, allowed) : get(q, allowed);
+}

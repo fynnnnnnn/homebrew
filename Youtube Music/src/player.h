@@ -21,5 +21,3 @@ std::string status(const std::string &extra);
 void save_now();
 } // namespace player
 
-std::string json_quote(const std::string &s);
-void console_notify(const std::string &text);

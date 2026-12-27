@@ -2,68 +2,23 @@
 #include "catalog.h"
 #include "account.h"
 #include "covers.h"
+#include "json.h"
 #include "lang.h"
 #include "player.h"
 #include "yt/http.hpp"
 #include "yt/log.hpp"
-#include "third_party/yyjson/yyjson.h"
 #include <chrono>
-#include <cstring>
-#include <initializer_list>
-#include <list>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
 #include <thread>
 
 namespace {
+using namespace json;
 using Clock = std::chrono::steady_clock;
 constexpr auto kFresh = std::chrono::minutes(10);
 
-// ---------------------------------------------------------------- reading JSON
-struct Doc {
-    yyjson_doc *d;
-    explicit Doc(const std::string &s) : d(yyjson_read(s.data(), s.size(), 0)) {}
-    ~Doc() { yyjson_doc_free(d); }
-    Doc(const Doc &) = delete;
-    yyjson_val *root() const { return d ? yyjson_doc_get_root(d) : nullptr; }
-};
-yyjson_val *at(yyjson_val *v, std::initializer_list<const char *> keys) {
-    for (const char *k : keys) { if (!v) return nullptr; v = yyjson_obj_get(v, k); }
-    return v;
-}
-std::string str(yyjson_val *v) { const char *s = yyjson_get_str(v); return s ? s : ""; }
-std::string text(yyjson_val *v) {
-    if (!v) return {};
-    if (const char *s = yyjson_get_str(yyjson_obj_get(v, "simpleText"))) return s;
-    std::string o;
-    size_t i, n;
-    yyjson_val *r;
-    yyjson_arr_foreach(yyjson_obj_get(v, "runs"), i, n, r) o += str(yyjson_obj_get(r, "text"));
-    return o;
-}
-using Keys = std::vector<const char *>;
-// Objects with one of these names, in document order; matches are not searched any deeper
-void collect(yyjson_val *v, const Keys &names, std::vector<std::pair<std::string, yyjson_val *>> &out) {
-    size_t i, n;
-    yyjson_val *k, *x;
-    if (yyjson_is_obj(v)) {
-        yyjson_obj_foreach(v, i, n, k, x) {
-            const char *name = yyjson_get_str(k);
-            bool hit = false;
-            if (yyjson_is_obj(x)) for (const char *w : names) if (!strcmp(name, w)) { out.emplace_back(name, x); hit = true; break; }
-            if (!hit) collect(x, names, out);
-        }
-    } else if (yyjson_is_arr(v)) {
-        yyjson_arr_foreach(v, i, n, x) collect(x, names, out);
-    }
-}
-std::vector<std::pair<std::string, yyjson_val *>> all(yyjson_val *v, const Keys &names) {
-    std::vector<std::pair<std::string, yyjson_val *>> o;
-    collect(v, names, o);
-    return o;
-}
-yyjson_val *first(yyjson_val *v, const char *name) { auto o = all(v, {name}); return o.empty() ? nullptr : o[0].second; }
 // The picture that is at least want pixels wide, otherwise the largest
 std::string image(yyjson_val *holder, int want) {
     yyjson_val *thumbs = nullptr;
@@ -89,11 +44,6 @@ yt::http::Response ask(const char *what, const std::string &fields) {
 }
 std::string failure(const yt::http::Response &r) {
     return std::string(L("YouTube antwortete ", "YouTube answered ")) + std::to_string(r.status) + (r.error.empty() ? "" : " (" + r.error + ")");
-}
-std::string continuation(yyjson_val *root) {
-    for (auto &c : all(root, {"nextContinuationData"})) { const std::string t = str(yyjson_obj_get(c.second, "continuation")); if (!t.empty()) return t; }
-    for (auto &c : all(root, {"continuationItemRenderer"})) { yyjson_val *cmd = first(c.second, "continuationCommand"); const std::string t = str(yyjson_obj_get(cmd, "token")); if (!t.empty()) return t; }
-    return {};
 }
 
 // ---------------------------------------------------------------- cards and shelves
@@ -230,16 +180,23 @@ std::string to_json(const std::vector<Shelf> &shelves) {
 std::mutex page_mutex;
 struct Page { std::string json; Clock::time_point when; };
 std::map<std::string, Page> pages;
-// A known page is always served at once. When it is old, refresh becomes true for one caller, who fetches it again.
-bool cached(const std::string &key, std::string &out, bool &refresh) {
-    std::lock_guard<std::mutex> l(page_mutex);
-    const auto it = pages.find(key);
-    if (it == pages.end()) return false;
-    out = it->second.json;
-    const auto now = Clock::now();
-    refresh = now - it->second.when > kFresh;
-    if (refresh) it->second.when = now;
-    return true;
+// What is known is always served at once. When it is old, one caller also has it fetched again in the background.
+// build() makes the answer and calls remember() when it is worth keeping.
+std::string cached(const std::string &key, const std::function<std::string()> &build) {
+    std::string known;
+    {
+        std::lock_guard<std::mutex> l(page_mutex);
+        const auto it = pages.find(key);
+        const auto now = Clock::now();
+        if (it != pages.end()) {
+            if (now - it->second.when <= kFresh) return it->second.json;
+            known = it->second.json;
+            it->second.when = now;
+        }
+    }
+    if (known.empty()) return build();
+    std::thread(build).detach();
+    return known;
 }
 void remember(const std::string &key, const std::string &json) {
     std::lock_guard<std::mutex> l(page_mutex);
@@ -378,9 +335,8 @@ std::shared_ptr<List> open_list(const std::string &id, bool reload) {
 }
 } // namespace
 
-static std::string build_page(const std::string &id, const std::string &params) {
-    const std::string key = id + "|" + params;
-    std::string json, title, sub, thumb, error;
+static std::string build_page(const std::string &key, const std::string &id, const std::string &params) {
+    std::string title, sub, thumb, error;
     const bool signed_in = !account_token().empty();
     bool local = false; // no personal shelves: the page starts with what this console played, see catalog_page
     std::vector<Shelf> shelves;
@@ -410,7 +366,7 @@ static std::string build_page(const std::string &id, const std::string &params) 
     } else return "{\"error\":\"id\",\"shelves\":[]}";
     if (shelves.empty() && error.empty()) error = L("Hier gibt es gerade nichts", "Nothing here right now");
     if (!shelves.empty()) error.clear();
-    json = std::string("{\"local\":") + (local ? "true" : "false") + ",\"title\":" + json_quote(title) + ",\"sub\":" + json_quote(sub) + ",\"thumb\":" + json_quote(thumb) + ",\"error\":" + json_quote(error) + ",\"shelves\":" + to_json(shelves) + "}";
+    const std::string json = std::string("{\"local\":") + (local ? "true" : "false") + ",\"title\":" + json_quote(title) + ",\"sub\":" + json_quote(sub) + ",\"thumb\":" + json_quote(thumb) + ",\"error\":" + json_quote(error) + ",\"shelves\":" + to_json(shelves) + "}";
     if (!shelves.empty()) {
         remember(key, json);
         std::vector<std::string> small, large; // what the first screen shows
@@ -421,30 +377,24 @@ static std::string build_page(const std::string &id, const std::string &params) 
     return json;
 }
 std::string catalog_page(const std::string &id, const std::string &params) {
-    std::string json;
-    bool refresh = false;
-    if (!cached(id + "|" + params, json, refresh)) json = build_page(id, params);
-    else if (refresh) std::thread([id, params] { build_page(id, params); }).detach();
+    const std::string key = id + "|" + params;
+    std::string json = cached(key, [=] { return build_page(key, id, params); });
     if (json.rfind("{\"local\":true", 0) == 0) { // the history changes with every song, so it is never cached
         const Shelf again = history_shelf();
-        const std::string key = "\"shelves\":[";
-        const size_t at = json.rfind(key, json.find("\"items\"")); // the list itself, not a title that looks like it
+        const std::string start = "\"shelves\":[";
+        const size_t at = json.rfind(start, json.find("\"items\"")); // the list itself, not a title that looks like it
         if (!again.items.empty() && at != std::string::npos) {
             const std::string one = to_json(std::vector<Shelf>{again});
-            const bool empty = json.compare(at + key.size(), 1, "]") == 0;
-            json.insert(at + key.size(), one.substr(1, one.size() - 2) + (empty ? "" : ","));
+            const bool empty = json.compare(at + start.size(), 1, "]") == 0;
+            json.insert(at + start.size(), one.substr(1, one.size() - 2) + (empty ? "" : ","));
         }
     }
     return json;
 }
-std::string catalog_search(const std::string &query, const std::string &filter, bool &found) {
+static std::string build_search(const std::string &key, const std::string &query, const std::string &filter) {
     const char *kind = filter == "albums" ? "IY" : filter == "artists" ? "Ig" : filter == "playlists" ? "Io" : "II";
-    const std::string key = "search|" + filter + "|" + query;
-    std::string json, error;
-    found = true;
-    bool refresh = false;
-    if (cached(key, json, refresh)) return json;
     const auto r = ask("search", "\"query\":" + json_quote(query) + ",\"params\":\"EgWKAQ" + kind + "AWoMEA4QChADEAQQCRAF\"");
+    std::string error;
     std::vector<Shelf> shelves;
     {
         const Doc d(r.body);
@@ -455,39 +405,41 @@ std::string catalog_search(const std::string &query, const std::string &filter, 
     s.kind = filter.empty() ? "songs" : "cards";
     for (auto &h : shelves) for (auto &it : h.items) s.items.push_back(it);
     if (s.items.empty() && filter.empty()) for (auto &f : source_search(query, error)) s.items.push_back({"song", f.id, "", f.title, f.artist, f.thumb, ""});
-    found = !s.items.empty();
-    if (found) error.clear();
-    else if (error.empty()) error = L("Keine Treffer", "No results");
-    json = "{\"error\":" + json_quote(error) + ",\"shelves\":" + (found ? to_json(std::vector<Shelf>{s}) : "[]") + "}";
-    if (found) remember(key, json);
+    if (s.items.empty()) return "{\"error\":" + json_quote(error.empty() ? L("Keine Treffer", "No results") : error) + ",\"shelves\":[]}";
+    const std::string json = "{\"error\":\"\",\"shelves\":" + to_json(std::vector<Shelf>{s}) + "}";
+    remember(key, json);
+    return json;
+}
+std::string catalog_search(const std::string &query, const std::string &filter, bool &found) {
+    const std::string key = "search|" + filter + "|" + query, json = cached(key, [=] { return build_search(key, query, filter); });
+    found = json.rfind("{\"error\":\"\"", 0) == 0;
+    return json;
+}
+static std::string build_artists(const std::string &key, const std::string &video) {
+    const auto r = ask("next", "\"videoId\":" + json_quote(video) + ",\"isAudioOnly\":true");
+    const Doc d(r.body);
+    std::set<std::string> seen;
+    std::string json;
+    const auto add = [&](const std::string &id, const std::string &name) {
+        if (id.rfind("UC", 0) == 0 && seen.insert(id).second) json += (json.empty() ? "[" : ",[") + json_quote(name) + "," + json_quote(id) + "]";
+    };
+    if (r.http_ok()) for (auto &e : all(d.root(), {"playlistPanelVideoRenderer"})) {
+        if (str(yyjson_obj_get(e.second, "videoId")) != video) continue;
+        size_t i, n;
+        yyjson_val *run;
+        yyjson_arr_foreach(at(e.second, {"longBylineText", "runs"}), i, n, run) // artists, then album and year
+            add(str(at(run, {"navigationEndpoint", "browseEndpoint", "browseId"})), str(yyjson_obj_get(run, "text")));
+        if (seen.empty()) for (auto &b : all(yyjson_obj_get(e.second, "menu"), {"browseEndpoint"})) // only named in the menu: "Go to artist"
+            add(str(yyjson_obj_get(b.second, "browseId")), text(yyjson_obj_get(e.second, "shortBylineText")));
+        break;
+    }
+    json = "[" + json + "]";
+    if (!seen.empty()) remember(key, json);
     return json;
 }
 std::string catalog_artists(const std::string &video) {
     const std::string key = "artists|" + video;
-    std::string json;
-    bool refresh = false;
-    if (cached(key, json, refresh)) return json;
-    const auto r = ask("next", "\"videoId\":" + json_quote(video) + ",\"isAudioOnly\":true");
-    const Doc d(r.body);
-    std::set<std::string> seen;
-    json = "[";
-    if (r.http_ok() && d.root()) for (auto &e : all(d.root(), {"playlistPanelVideoRenderer"})) {
-        if (str(yyjson_obj_get(e.second, "videoId")) != video) continue;
-        size_t i, n;
-        yyjson_val *run;
-        yyjson_arr_foreach(at(e.second, {"longBylineText", "runs"}), i, n, run) { // artists, then album and year
-            const std::string id = str(at(run, {"navigationEndpoint", "browseEndpoint", "browseId"}));
-            if (id.rfind("UC", 0) == 0 && seen.insert(id).second) json += (json.size() > 1 ? ",[" : "[") + json_quote(str(yyjson_obj_get(run, "text"))) + "," + json_quote(id) + "]";
-        }
-        if (seen.empty()) for (auto &b : all(yyjson_obj_get(e.second, "menu"), {"browseEndpoint"})) { // only named in the menu: "Go to artist"
-            const std::string id = str(yyjson_obj_get(b.second, "browseId"));
-            if (id.rfind("UC", 0) == 0 && seen.insert(id).second) json += (json.size() > 1 ? ",[" : "[") + json_quote(text(yyjson_obj_get(e.second, "shortBylineText"))) + "," + json_quote(id) + "]";
-        }
-        break;
-    }
-    json += "]";
-    if (!seen.empty()) remember(key, json);
-    return json;
+    return cached(key, [=] { return build_artists(key, video); });
 }
 std::vector<Track> catalog_radio(const std::string &id) {
     std::vector<Track> out;
@@ -510,10 +462,7 @@ std::string list_json(const std::string &id, size_t from, bool reload) {
     std::string s = "{\"id\":" + json_quote(id) + ",\"title\":" + json_quote(l->title) + ",\"sub\":" + json_quote(l->sub) + ",\"thumb\":" + json_quote(l->thumb) +
         ",\"artist\":" + json_quote(l->artist) + ",\"artist_id\":" + json_quote(l->artist_id.rfind("UC", 0) == 0 ? l->artist_id : "") +
         ",\"error\":" + json_quote(l->error) + ",\"done\":" + (l->done ? "true" : "false") + ",\"from\":" + std::to_string(from) + ",\"tracks\":[";
-    for (size_t i = from; i < l->tracks.size(); i++) {
-        const Track &t = l->tracks[i];
-        s += (i > from ? ",[" : "[") + json_quote(t.id) + "," + json_quote(t.title) + "," + json_quote(t.artist) + "," + json_quote(t.length) + "]";
-    }
+    for (size_t i = from; i < l->tracks.size(); i++) s += (i > from ? "," : "") + track_json(l->tracks[i]);
     return s + "]}";
 }
 bool list_state(const std::string &id, ListState &out) {

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "covers.h"
-#include "net_compat.h"
+#include "files.h"
 #include "yt/http.hpp"
 #include "yt/log.hpp"
 #include <algorithm>
-#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -54,23 +53,9 @@ std::string file_of(const std::string &url) {
     snprintf(name, sizeof name, "/%016llx%08llx", (unsigned long long)h, (unsigned long long)(g >> 32));
     return dir + name;
 }
-Data read_file(const std::string &path) {
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f) return nullptr;
-    auto s = std::make_shared<std::string>();
-    char b[16384];
-    for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0 && s->size() < 2u << 20;) s->append(b, n);
-    fclose(f);
-    return s->size() > 100 ? s : nullptr;
-}
-void write_file(const std::string &path, const std::string &body) {
-    static std::atomic<unsigned> serial{0};
-    const std::string tmp = path + "." + std::to_string(serial++) + ".tmp";
-    FILE *f = fopen(tmp.c_str(), "wb");
-    if (!f) return;
-    bool ok = fwrite(body.data(), 1, body.size(), f) == body.size();
-    if (fclose(f)) ok = false;
-    if (!ok || !replace_file(tmp, path)) remove(tmp.c_str());
+Data from_disk(const std::string &path) {
+    std::string s = load_file(path, 2u << 20);
+    return s.size() > 100 ? std::make_shared<const std::string>(std::move(s)) : nullptr;
 }
 void keep(const std::string &url, const Data &d) { // under m
     if (index_.count(url)) return;
@@ -115,14 +100,14 @@ Data cover_get(const std::string &address, int size) {
         busy.insert(url);
     }
     const std::string path = file_of(url);
-    Data d = read_file(path);
+    Data d = from_disk(path);
     if (!d) {
         yt::http::Request q;
         q.url = url;
         q.timeout_s = 8;
         q.max_bytes = 1024 * 1024;
         const auto r = yt::http::perform(q);
-        if (r.http_ok() && r.body.size() > 100) { d = std::make_shared<const std::string>(r.body); write_file(path, *d); }
+        if (r.http_ok() && r.body.size() > 100) { d = std::make_shared<const std::string>(r.body); store_file(path, *d); }
     }
     std::lock_guard<std::mutex> l(m);
     busy.erase(url);

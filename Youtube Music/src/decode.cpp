@@ -1,44 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// After miami-ytradio.
 #include "decode.h"
 extern "C" {
-#include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
-#include <libswresample/swresample.h>
+#include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
+#include <libswresample/swresample.h>
 }
-#include <cstring>
 #include <algorithm>
-struct Input{int64_t size;const ByteReader &read;int64_t pos=0;};
-static int rd(void *opaque,uint8_t *out,int n){auto&i=*(Input*)opaque;if(i.pos>=i.size)return AVERROR_EOF;int k=i.read(i.pos,out,(int)std::min<int64_t>(n,i.size-i.pos));if(k<0)return AVERROR(EIO);if(!k)return AVERROR_EOF;i.pos+=k;return k;}
-static int64_t seek(void *opaque,int64_t off,int whence){auto&i=*(Input*)opaque;if(whence&AVSEEK_SIZE)return i.size;whence&=~AVSEEK_FORCE;int64_t p=whence==SEEK_SET?off:whence==SEEK_CUR?i.pos+off:whence==SEEK_END?i.size+off:-1;if(p<0||p>i.size)return AVERROR(EINVAL);i.pos=p;return p;}
-bool decode_audio(const std::vector<unsigned char>&bytes,const PcmSink &sink,std::string &error,double start_s,double *started_at){
- ByteReader read=[&bytes](int64_t pos,uint8_t *out,int n){size_t k=std::min((size_t)n,bytes.size()-(size_t)pos);memcpy(out,bytes.data()+pos,k);return (int)k;};
- return decode_audio((int64_t)bytes.size(),read,sink,error,start_s,started_at);
+#include <vector>
+
+namespace {
+constexpr int kRate = 48000, kIoBuffer = 32768;
+
+struct Input { int64_t size; const ByteReader &read; int64_t pos = 0; };
+int read_input(void *opaque, uint8_t *out, int n) {
+    Input &in = *static_cast<Input *>(opaque);
+    if (in.pos >= in.size) return AVERROR_EOF;
+    const int k = in.read(in.pos, out, int(std::min<int64_t>(n, in.size - in.pos)));
+    if (k < 0) return AVERROR(EIO);
+    if (!k) return AVERROR_EOF;
+    in.pos += k;
+    return k;
 }
-bool decode_audio(int64_t size,const ByteReader &read,const PcmSink &sink,std::string &error,double start_s,double *started_at){
- av_log_set_level(AV_LOG_ERROR);if(started_at)*started_at=0;
- Input input{size,read};AVFormatContext *fmt=avformat_alloc_context();AVCodecContext *dec=nullptr;SwrContext *swr=nullptr;AVFrame *frame=av_frame_alloc();AVPacket *pkt=av_packet_alloc();
- AVIOContext *io=avio_alloc_context((unsigned char*)av_malloc(32768),32768,0,&input,rd,nullptr,seek);bool success=false,cancelled=false;int rc=0;
- if(!fmt||!frame||!pkt||!io){error="decoder: out of memory";goto done;}
- fmt->pb=io;fmt->flags|=AVFMT_FLAG_CUSTOM_IO;
- rc=avformat_open_input(&fmt,nullptr,nullptr,nullptr);if(rc<0)goto done;
- rc=avformat_find_stream_info(fmt,nullptr);if(rc<0)goto done;
- {const AVCodec *codec=nullptr;int stream=av_find_best_stream(fmt,AVMEDIA_TYPE_AUDIO,-1,-1,&codec,0);if(stream<0){rc=stream;goto done;}
- dec=avcodec_alloc_context3(codec);if(!dec){rc=AVERROR(ENOMEM);goto done;}
- rc=avcodec_parameters_to_context(dec,fmt->streams[stream]->codecpar);if(rc<0)goto done;dec->thread_count=1;
- rc=avcodec_open2(dec,codec,nullptr);if(rc<0)goto done;
- AVChannelLayout stereo=AV_CHANNEL_LAYOUT_STEREO;
- rc=swr_alloc_set_opts2(&swr,&stereo,AV_SAMPLE_FMT_S16,48000,&dec->ch_layout,dec->sample_fmt,dec->sample_rate,0,nullptr);if(rc<0)goto done;
- rc=swr_init(swr);if(rc<0)goto done;
- if(start_s>1&&av_seek_frame(fmt,-1,(int64_t)(start_s*AV_TIME_BASE),AVSEEK_FLAG_BACKWARD)>=0){avcodec_flush_buffers(dec);if(started_at)*started_at=start_s;}
- auto receive=[&](){int r;while((r=avcodec_receive_frame(dec,frame))>=0){int count=swr_get_out_samples(swr,frame->nb_samples);std::vector<int16_t> pcm((size_t)count*2);uint8_t*out=(uint8_t*)pcm.data();int n=swr_convert(swr,&out,count,(const uint8_t**)frame->extended_data,frame->nb_samples);av_frame_unref(frame);if(n<0){rc=n;return false;}if(n&&!sink(pcm.data(),(size_t)n)){cancelled=true;return false;}}return r==AVERROR(EAGAIN)||r==AVERROR_EOF;};
- while((rc=av_read_frame(fmt,pkt))>=0){if(pkt->stream_index==stream){rc=avcodec_send_packet(dec,pkt);if(rc<0||!receive()){av_packet_unref(pkt);goto done;}}av_packet_unref(pkt);}
- if(rc!=AVERROR_EOF)goto done;
- rc=avcodec_send_packet(dec,nullptr);if(rc<0||!receive())goto done;
- // Drain resampler delay at end of track, avoiding a cut at the boundary.
- while(swr_get_delay(swr,48000)>0){int16_t pcm[4096];uint8_t*out=(uint8_t*)pcm;int n=swr_convert(swr,&out,2048,nullptr,0);if(n<=0)break;if(!sink(pcm,(size_t)n)){cancelled=true;goto done;}}
- success=true;}
- done:
- if(!success&&error.empty()&&!cancelled){char b[128];av_strerror(rc,b,sizeof b);error=b;}
- swr_free(&swr);avcodec_free_context(&dec);av_packet_free(&pkt);av_frame_free(&frame);if(fmt)avformat_close_input(&fmt);if(io){av_freep(&io->buffer);avio_context_free(&io);}return success;
+int64_t seek_input(void *opaque, int64_t offset, int whence) {
+    Input &in = *static_cast<Input *>(opaque);
+    if (whence & AVSEEK_SIZE) return in.size;
+    whence &= ~AVSEEK_FORCE;
+    const int64_t to = whence == SEEK_SET ? offset : whence == SEEK_CUR ? in.pos + offset : whence == SEEK_END ? in.size + offset : -1;
+    if (to < 0 || to > in.size) return AVERROR(EINVAL);
+    return in.pos = to;
+}
+
+struct Decoder {
+    AVIOContext *io = nullptr;
+    AVFormatContext *file = nullptr;
+    AVCodecContext *codec = nullptr;
+    SwrContext *resampler = nullptr;
+    AVFrame *frame = av_frame_alloc();
+    AVPacket *packet = av_packet_alloc();
+    int stream = -1;
+    bool stopped = false; // by the sink
+
+    ~Decoder() {
+        swr_free(&resampler);
+        avcodec_free_context(&codec);
+        av_packet_free(&packet);
+        av_frame_free(&frame);
+        avformat_close_input(&file);
+        if (io) { av_freep(&io->buffer); avio_context_free(&io); }
+    }
+    // These return an FFmpeg error code, >= 0 = fine
+    int open(Input &in) {
+        unsigned char *buffer = static_cast<unsigned char *>(av_malloc(kIoBuffer));
+        io = buffer ? avio_alloc_context(buffer, kIoBuffer, 0, &in, read_input, nullptr, seek_input) : nullptr;
+        if (!io) av_free(buffer);
+        file = avformat_alloc_context();
+        if (!io || !file || !frame || !packet) return AVERROR(ENOMEM);
+        file->pb = io;
+        file->flags |= AVFMT_FLAG_CUSTOM_IO;
+        int rc = avformat_open_input(&file, nullptr, nullptr, nullptr);
+        if (rc < 0 || (rc = avformat_find_stream_info(file, nullptr)) < 0) return rc;
+        const AVCodec *kind = nullptr;
+        if ((stream = av_find_best_stream(file, AVMEDIA_TYPE_AUDIO, -1, -1, &kind, 0)) < 0) return stream;
+        if (!(codec = avcodec_alloc_context3(kind))) return AVERROR(ENOMEM);
+        if ((rc = avcodec_parameters_to_context(codec, file->streams[stream]->codecpar)) < 0) return rc;
+        codec->thread_count = 1;
+        if ((rc = avcodec_open2(codec, kind, nullptr)) < 0) return rc;
+        const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+        rc = swr_alloc_set_opts2(&resampler, &stereo, AV_SAMPLE_FMT_S16, kRate, &codec->ch_layout, codec->sample_fmt, codec->sample_rate, 0, nullptr);
+        return rc < 0 ? rc : swr_init(resampler);
+    }
+    bool seek(double seconds) {
+        if (av_seek_frame(file, -1, int64_t(seconds * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) < 0) return false;
+        avcodec_flush_buffers(codec);
+        return true;
+    }
+    // Hands packet (null = the end of the file) to the codec and everything that comes out of it to the sink
+    int decode(const AVPacket *p, const PcmSink &sink) {
+        int rc = avcodec_send_packet(codec, p);
+        if (rc < 0) return rc;
+        while ((rc = avcodec_receive_frame(codec, frame)) >= 0) {
+            const int room = swr_get_out_samples(resampler, frame->nb_samples);
+            if (room < 0) return room;
+            pcm.resize(size_t(room) * 2);
+            uint8_t *out = reinterpret_cast<uint8_t *>(pcm.data());
+            const int n = swr_convert(resampler, &out, room, const_cast<const uint8_t **>(frame->extended_data), frame->nb_samples);
+            av_frame_unref(frame);
+            if (n < 0) return n;
+            if (n && !sink(pcm.data(), size_t(n))) { stopped = true; return AVERROR_EXIT; }
+        }
+        return rc == AVERROR(EAGAIN) || rc == AVERROR_EOF ? 0 : rc;
+    }
+    int play(const PcmSink &sink) {
+        int rc;
+        while ((rc = av_read_frame(file, packet)) >= 0) {
+            const int done = packet->stream_index == stream ? decode(packet, sink) : 0;
+            av_packet_unref(packet);
+            if (done < 0) return done;
+        }
+        if (rc != AVERROR_EOF) return rc;
+        if ((rc = decode(nullptr, sink)) < 0) return rc;
+        // What the resampler still holds, or the last moment of the song would be cut off
+        while (swr_get_delay(resampler, kRate) > 0) {
+            pcm.resize(4096);
+            uint8_t *out = reinterpret_cast<uint8_t *>(pcm.data());
+            const int n = swr_convert(resampler, &out, 2048, nullptr, 0);
+            if (n <= 0) break;
+            if (!sink(pcm.data(), size_t(n))) { stopped = true; return AVERROR_EXIT; }
+        }
+        return 0;
+    }
+
+private:
+    std::vector<int16_t> pcm;
+};
+} // namespace
+
+bool decode_audio(int64_t size, const ByteReader &read, const PcmSink &sink, std::string &error, double start_s, double *started_at) {
+    av_log_set_level(AV_LOG_ERROR);
+    *started_at = 0;
+    Input in{size, read};
+    Decoder d;
+    int rc = d.open(in);
+    if (rc >= 0) {
+        if (start_s > 1 && d.seek(start_s)) *started_at = start_s;
+        rc = d.play(sink);
+    }
+    if (rc < 0 && !d.stopped && error.empty()) {
+        char text[128];
+        av_strerror(rc, text, sizeof text);
+        error = text;
+    }
+    return rc >= 0;
 }

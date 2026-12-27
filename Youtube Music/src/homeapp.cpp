@@ -3,6 +3,7 @@
 // param.json (deeplinkUri) and icon0.png, registered with sceAppInstUtilAppInstallTitleDir. No package, no kstuff.
 #include "homeapp.h"
 #include "app_icon.gen.h"
+#include "files.h"
 #include "lang.h"
 #include "yt/log.hpp"
 #include "../vendor/qrcodegen/qrcodegen.h"
@@ -28,22 +29,6 @@ int sceAppInstUtilTerminate(void);
 int sceAppInstUtilAppInstallAll(void *);
 }
 
-static bool same_file(const std::string &path, const std::string &want) {
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f) return false;
-    std::string have;
-    char b[4096];
-    for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) have.append(b, n);
-    fclose(f);
-    return have == want;
-}
-static bool write_file(const std::string &path, const std::string &body) {
-    FILE *f = fopen((path + ".tmp").c_str(), "wb");
-    if (!f) return false;
-    bool ok = fwrite(body.data(), 1, body.size(), f) == body.size();
-    if (fclose(f)) ok = false;
-    return ok && !rename((path + ".tmp").c_str(), path.c_str());
-}
 static void report(const char *what, int rc) {
     char b[96];
     snprintf(b, sizeof b, "%s %s: %08x", rc ? "failed" : "installed", what, (unsigned)rc);
@@ -56,10 +41,10 @@ void home_app_install(int port) {
     const std::string param = std::string("{\"applicationCategoryType\":65536,\"titleId\":\"") + id + "\",\"deeplinkUri\":\"http://127.0.0.1:" + std::to_string(port) +
         "/\",\"localizedParameters\":{\"defaultLanguage\":\"en-US\",\"en-US\":{\"titleName\":\"YT Music (Homebrew)\"},\"de-DE\":{\"titleName\":\"YT Music (Homebrew)\"}}}";
     struct stat st;
-    if (same_file(sys + "/param.json", param) && same_file(sys + "/icon0.png", app_icon_png()) && !stat(done, &st)) { set_state("installed"); return; }
+    if (load_file(sys + "/param.json") == param && load_file(sys + "/icon0.png") == app_icon_png() && !stat(done, &st)) { set_state("installed"); return; }
     mkdir(dir.c_str(), 0755);
     mkdir(sys.c_str(), 0755);
-    if (!write_file(sys + "/param.json", param) || !write_file(sys + "/icon0.png", app_icon_png())) { set_state("cannot write " + sys); yt::log::line("tile: cannot write %s", sys.c_str()); return; }
+    if (!store_file(sys + "/param.json", param) || !store_file(sys + "/icon0.png", app_icon_png())) { set_state("cannot write " + sys); yt::log::line("tile: cannot write %s", sys.c_str()); return; }
     int rc = sceAppInstUtilInitialize();
     if (rc) { report("sceAppInstUtilInitialize", rc); return; }
     // Newer firmwares no longer have the function for a single folder (it is missing on 14.40): there, as in Payload
@@ -70,7 +55,7 @@ void home_app_install(int port) {
     rc = one ? one(id, "/user/app/", nullptr) : sceAppInstUtilAppInstallAll(nullptr);
     sceAppInstUtilTerminate();
     report(one ? "sceAppInstUtilAppInstallTitleDir" : "sceAppInstUtilAppInstallAll", rc);
-    if (!rc) if (FILE *f = fopen(done, "w")) fclose(f);
+    if (!rc) store_file(done, "1");
 }
 #endif
 

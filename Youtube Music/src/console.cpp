@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The deep link and the layout of the notification come from BrowserPS5 (poc/browser/side_card.c, GPL-3.0) and XPS5.
 // Nothing is injected into the system interface: both are regular features of the console.
-#include "sidecard.h"
+#include "console.h"
+#include "json.h"
 #include "lang.h"
-#include "player.h"
 #include "yt/log.hpp"
 #include <cstdio>
 #include <ctime>
@@ -39,11 +39,20 @@ static std::string notice_json(const std::string &text, int port) {
 }
 
 #ifdef VI_YTM_HOST
+void console_notify(const std::string &) {}
 bool card_notice(const std::string &text, int port) { yt::log::line("card: %zu bytes", notice_json(text, port).size()); return true; }
 #else
 #include <ps5/kernel.h>
 #include <unistd.h>
+struct NotifyRequest { char head[45]; char message[3075]; };
+extern "C" int sceKernelSendNotificationRequest(int, NotifyRequest *, size_t, int);
 extern "C" int sceKernelLoadStartModule(const char *path, size_t argc, const void *argv, uint32_t flags, void *opt, int *res);
+
+void console_notify(const std::string &text) { // not logged: it names songs and the address
+    NotifyRequest r{};
+    snprintf(r.message, 1024, "%s", text.c_str());
+    sceKernelSendNotificationRequest(0, &r, sizeof r, 0);
+}
 bool card_notice(const std::string &text, int port) {
     // Looked up at run time: if a firmware lacks the library, the app still works
     using Send = int (*)(int, bool, const char *);
