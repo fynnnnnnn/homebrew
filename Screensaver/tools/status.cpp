@@ -27,7 +27,7 @@ int main() {
                sceSystemServiceGetAppIdOfRunningBigApp ? (unsigned)sceSystemServiceGetAppIdOfRunningBigApp() : 0);
         if (!i) sleep(2);
     }
-    for (const char *path : {"/state", "/theme/glut.jpg"}) { // does the menu answer?
+    for (const char *path : {"/state", "/theme/embers.jpg"}) { // does the menu answer?
         const int web = socket(AF_INET, SOCK_STREAM, 0);
         a.sin_port = htons(9320);
         char text[1024];

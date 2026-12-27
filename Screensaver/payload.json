@@ -1,7 +1,7 @@
 {
   "id": "screensaver",
   "name": "Screensaver",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "elf": "build/screensaver.elf",
   "category": "Utilities & Tools",
   "description": "Moving pictures or a clock over a running game or the home menu when nobody has touched a controller for a while. Seven themes in 4K, OLED mode, can mute the console, menu in eight languages. No kstuff or ShadowMount needed. Tested on FW 14.40. Save your game before the first start."

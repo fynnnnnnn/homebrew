@@ -409,11 +409,13 @@ int main() {
     if (control < 0) { tell(NotStarted); return 1; }
     mkdir(FOLDER, 0777);
     log_file = fopen(FOLDER "/log.txt", "w");
-    static const char path[] = FOLDER "/einstellungen.txt";
+    static const char path[] = FOLDER "/settings.txt", old_path[] = FOLDER "/einstellungen.txt"; // the name up to version 1.1.0
     std::string file = read_file(path);
     if (file.empty()) {
-        file = settings_text(Settings{});
-        write_file(path, file.data(), file.size());
+        const std::string before = read_file(old_path);
+        file = settings_text(parse_settings(before)); // the defaults if there is no old file
+        const bool ok = write_file(path, file.data(), file.size());
+        if (!before.empty()) note("settings taken over from the old file: %s", ok && !rename(old_path, FOLDER "/settings.old.txt") ? "ok" : "it could not be moved");
     }
     Settings settings = parse_settings(file);
     { std::lock_guard g(shared.lock); shared.settings = settings; }
@@ -483,7 +485,8 @@ int main() {
         return 0;
     }
 #endif
-    static const char muted_mark[] = FOLDER "/stumm"; // the sound is off because of us
+    static const char muted_mark[] = FOLDER "/muted"; // the sound is off because of us
+    rename(FOLDER "/stumm", muted_mark); // its name up to version 1.1.0
     struct stat mark{};
     if (!stat(muted_mark, &mark)) { // the last copy could not switch it on again
         const bool ok = ask(helper::Loud, 2);

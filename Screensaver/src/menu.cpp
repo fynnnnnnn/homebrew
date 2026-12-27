@@ -80,12 +80,12 @@ std::string menu_answer(Shared &shared, const std::string &head, int port) {
     if (slash == std::string::npos) return answer("404 Not Found", "text/plain", "");
     const std::string key = path.substr(5, slash - 5), value = path.substr(slash + 1);
     bool ok = false;
-    if (key == "spiel" && title_id(shared.title)) {
+    if (key == "game" && title_id(shared.title)) {
         auto &skip = shared.settings.skip;
         for (size_t i = skip.size(); i--;) if (skip[i] == shared.title) skip.erase(skip.begin() + long(i));
-        if (value == "nie") skip.push_back(shared.title);
-        ok = value == "nie" || value == "erlaubt";
-    } else if (key != "nicht_bei") ok = set(shared.settings, key, value);
+        if (value == "never") skip.push_back(shared.title);
+        ok = value == "never" || value == "allowed";
+    } else if (key != "never_in") ok = set(shared.settings, key, value);
     if (!ok) return answer("400 Bad Request", "text/plain", "");
     shared.changed = true;
     return answer("200 OK", "application/json", state_json(shared));

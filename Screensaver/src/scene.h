@@ -9,7 +9,7 @@
 
 namespace scene {
 enum Theme : std::uint32_t { Clock = 0, Stars, Snow, Rain, Fireflies, Aurora, Embers, ThemeCount };
-inline const char *const theme_names[ThemeCount] = {"uhr", "sterne", "schnee", "regen", "gluehwuermchen", "polarlicht", "glut"}; // as in the settings file
+inline const char *const theme_names[ThemeCount] = {"clock", "stars", "snow", "rain", "fireflies", "aurora", "embers"}; // as in the settings file
 
 // Files made by tools/images.py
 enum Image : std::uint8_t { StarSBlue, StarSWhite, StarSWarm, StarMBlue, StarMWhite, StarMWarm, StarLBlue, StarLWhite, StarLWarm, Meteor, FlakeS, FlakeM, FlakeL, FlakeBlur,

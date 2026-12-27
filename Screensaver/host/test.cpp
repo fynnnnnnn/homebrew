@@ -285,7 +285,7 @@ static void test_home_and_sound() { // in a run of its own
 static void test_settings() {
     const Settings d = parse_settings(settings_text(Settings{}));
     check(d.minutes == 10 && d.clock == 24 && d.theme == scene::Stars && !d.oled && d.brightness == 100 && !d.videos && d.home && !d.quiet && d.skip.empty() && d.language.empty(), "the settings file that is written has the defaults");
-    const Settings s = parse_settings("\xef\xbb\xbfminuten = 2,5\r\nuhr=nein\r\nvideos = ja\r\nnicht_bei = PPSA12345 , CUSA00001\r\n");
+    const Settings s = parse_settings("\xef\xbb\xbfminutes = 2,5\r\nclock=no\r\nvideos = yes\r\nnever_in = PPSA12345 , CUSA00001\r\n");
     check(s.minutes == 2.5 && !s.clock && s.videos && s.skip == std::vector<std::string>({"PPSA12345", "CUSA00001"}), "Windows line ends, comma, list");
     Settings all;
     bool same = true;
@@ -295,12 +295,28 @@ static void test_settings() {
         same &= b.theme == all.theme && b.minutes == all.minutes && b.oled == all.oled && b.videos == all.videos && b.home == all.home && b.quiet == all.quiet && b.clock == all.clock && b.brightness == all.brightness && b.language == all.language && b.skip == all.skip;
     }
     check(same, "everything survives saving and reading");
-    check(parse_settings("uhr = ja\nthema = quatsch\nsprache = xx\nhelligkeit = 900\nnicht_bei = <b>,PPSA1").clock == 24 && parse_settings("thema = quatsch").theme == scene::Stars && parse_settings("sprache = xx").language.empty() && parse_settings("helligkeit = 900").brightness == 100 &&
-          parse_settings("nicht_bei = <b>,PPSA1").skip.empty(), "older files and nonsense");
-    check(parse_settings("minuten = -3").minutes == 10 && parse_settings("minuten = abc").minutes == 10 && parse_settings("minuten = 0").minutes == 0, "nonsense keeps the default, 0 is off");
+    check(parse_settings("clock = yes\ntheme = nonsense\nlanguage = xx\nbrightness = 900\nnever_in = <b>,PPSA1").clock == 24 && parse_settings("theme = nonsense").theme == scene::Stars && parse_settings("language = xx").language.empty() && parse_settings("brightness = 900").brightness == 100 &&
+          parse_settings("never_in = <b>,PPSA1").skip.empty(), "nonsense in single lines");
+    check(parse_settings("minutes = -3").minutes == 10 && parse_settings("minutes = abc").minutes == 10 && parse_settings("minutes = 0").minutes == 0, "nonsense keeps the default, 0 is off");
     check(!allowed(d, "PPSA1", is_video_app(65536, "")) && allowed(d, "PPSA1", is_video_app(0, "")) && allowed(d, "", is_video_app(-1, "")), "video apps are left out, games and unknown titles not");
     check(is_video_app(-1, "gde") && !is_video_app(-1, "gd"), "the same for PS4 titles");
     check(parse_settings("minuten = 1\nvideos = nein\n").home && !parse_settings("home = nein").home && parse_settings("stumm = ja").quiet, "a file of version 1.0: also in the home menu, with sound");
+    // Every theme, written by the settings_text of version 1.1.0
+    const char *const german[] = {"uhr", "sterne", "schnee", "regen", "gluehwuermchen", "polarlicht", "glut", "wechselnd"};
+    bool taken = true;
+    for (int i = 0; i <= int(scene::ThemeCount); i++) {
+        const std::string yes = i & 1 ? "ja" : "nein", no = i & 1 ? "nein" : "ja";
+        const Settings b = parse_settings("# Bildschirmschoner für die PS5. Am einfachsten im Menü ändern. Änderungen hier gelten nach ein paar Sekunden.\n\n# Nach so vielen Minuten ohne Eingabe geht er an (0 = aus, höchstens 1440)\nminuten = 1.5\n\n"
+            "# uhr, sterne, schnee, regen, gluehwuermchen, polarlicht, glut oder wechselnd\nthema = " + std::string(german[i]) + "\n\n# Uhrzeit: 24, 12 oder nein\nuhr = " + (i & 1 ? "nein" : "12") + "\n\n# 5 bis 100 Prozent\nhelligkeit = 50\n\noled = " + yes +
+            "\n\n# Auch im Home-Menü angehen, ohne Spiel\nhome = " + no + "\n\nstumm = " + yes + "\n\nvideos = " + no + "\n\nnicht_bei = PPSA12345, CUSA00001\n\nsprache = pl\n");
+        const Settings c = parse_settings(settings_text(b)); // as it is taken over
+        for (const Settings &x : {b, c}) taken &= x.theme == (i == int(scene::ThemeCount) ? kChanging : i) && x.minutes == 1.5 && x.clock == (i & 1 ? 0 : 12) && x.brightness == 50 && x.oled == bool(i & 1) && x.home == !(i & 1) && x.quiet == bool(i & 1) && x.videos == !(i & 1) && x.language == "pl" && x.skip == all.skip;
+    }
+    check(taken, "the German file of version 1.1.0 is taken over completely");
+    const std::string now = settings_text(all);
+    bool english = true;
+    for (const char *w : {"minuten", "thema", "helligkeit", "stumm", "sprache", "nicht_bei", "nein", " ja", "ä", "ö", "ü", "ß"}) english &= now.find(w) == now.npos;
+    check(english, "the new file is in English");
     check(place(false, 7) == 7 && place(true, 7) == kHome && place(true, -5) == kHome && !place(false, -5), "game, game behind the home menu, no game, nothing");
     check(music_state("{\"paused\":false}") == 1 && music_state("{\"paused\":true}") == 0 && music_state("") == -1, "is music playing?");
     check(!allowed(s, "PPSA12345", false) && allowed(s, "PPSA99999", true), "own list");

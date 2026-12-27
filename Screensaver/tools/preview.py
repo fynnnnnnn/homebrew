@@ -16,8 +16,8 @@ else:
         im.save(f"{d}/{n}.png")
         os.remove(f"{d}/{n}.raw")
         # A piece of the picture for the menu, so that small things can still be seen
-        name, box = {1: ("sterne", (700, 200, 1660, 740)), 2: ("schnee", (1200, 300, 2160, 840)), 3: ("regen", (600, 940, 2520, 2020)), 4: ("gluehwuermchen", (900, 1080, 2820, 2160)),
-                     5: ("polarlicht", (0, 0, 3840, 2160)), 6: ("glut", (900, 800, 3318, 2160))}[n]
+        name, box = {1: ("stars", (700, 200, 1660, 740)), 2: ("snow", (1200, 300, 2160, 840)), 3: ("rain", (600, 940, 2520, 2020)), 4: ("fireflies", (900, 1080, 2820, 2160)),
+                     5: ("aurora", (0, 0, 3840, 2160)), 6: ("embers", (900, 800, 3318, 2160))}[n]
         os.makedirs(f"{d}/../thumbs", exist_ok=True)
         im.crop(box).resize((416, 234), Image.LANCZOS).point(lambda v: min(255, int(v * 1.35))).save(f"{d}/../thumbs/{name}.jpg", quality=85)
     # The icon: a crescent moon over a starry sky, like a screen that has gone to sleep

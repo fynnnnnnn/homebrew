@@ -57,7 +57,7 @@ small{color:#a8b0bf;font-size:14px;display:block}
 <h2 data-t="lang"></h2><div id="lang" class="row"></div>
 <script>
 /*LANGS*/
-const THEMES=["sterne","schnee","polarlicht","gluehwuermchen","regen","glut","uhr","wechselnd"],$=i=>document.getElementById(i);
+const THEMES=["stars","snow","aurora","fireflies","rain","embers","clock","changing"],$=i=>document.getElementById(i);
 let S=null,T=LANGS.en,hide=0;
 function note(text,bad){const n=$("note");n.textContent=text||"";n.hidden=!text;n.className=bad?"bad":"";clearTimeout(hide);if(text&&!bad)hide=setTimeout(()=>n.hidden=true,9000)}
 function choices(id,key,list,now){ // keeps the buttons that are there, so that the controller does not lose its place
@@ -79,20 +79,20 @@ function show(){
     if(!b){
       b=document.createElement("button");b.type="button";b.append(document.createElement("span"),document.createElement("span"));
       const p=b.firstChild;p.className="pic";
-      if(name==="uhr")p.textContent="21:45";else if(name==="wechselnd")p.textContent="?";else p.style.backgroundImage="url(/theme/"+name+".jpg)";
+      if(name==="clock")p.textContent="21:45";else if(name==="changing")p.textContent="?";else p.style.backgroundImage="url(/theme/"+name+".jpg)";
       box.append(b)}
-    b.lastChild.textContent=T[name];
-    if(name==="wechselnd"){const s=document.createElement("small");s.textContent=T.wechselnd_;b.lastChild.append(s)}
-    b.onclick=()=>set("thema",name);b.classList.toggle("on",S.theme===name);b.setAttribute("aria-pressed",S.theme===name);
+    b.lastChild.textContent=T["t_"+name];
+    if(name==="changing"){const s=document.createElement("small");s.textContent=T.t_changing_;b.lastChild.append(s)}
+    b.onclick=()=>set("theme",name);b.classList.toggle("on",S.theme===name);b.setAttribute("aria-pressed",S.theme===name);
   });
   const m=[1,2,5,10,15,30,60];if(S.minutes&&!m.includes(S.minutes)){m.push(S.minutes);m.sort((a,b)=>a-b)}
   $("minutes").replaceChildren(...[...$("minutes").children].slice(0,m.length+1));
-  choices("minutes","minuten",[...m.map(v=>[v,v+" "+T.min]),[0,T.off]],S.minutes);
-  choices("bright","helligkeit",[25,50,75,100].map(v=>[v,v+" %"]),S.brightness);
-  choices("clock","uhr",[[24,T.h24],[12,T.h12],["nein",T.none]],S.clock||"nein");
-  choices("lang","sprache",[["auto",T.auto],...Object.keys(LANGS).map(c=>[c,LANGS[c].name])],S.language||"auto");
-  toggle("oled",S.oled,"oled","ja","nein");toggle("videos",S.videos,"videos","ja","nein");toggle("home",S.home,"home","ja","nein");toggle("quiet",S.quiet,"stumm","ja","nein");
-  toggle("never",S.skipped,"spiel","nie","erlaubt");$("never").disabled=!S.title;
+  choices("minutes","minutes",[...m.map(v=>[v,v+" "+T.min]),[0,T.off]],S.minutes);
+  choices("bright","brightness",[25,50,75,100].map(v=>[v,v+" %"]),S.brightness);
+  choices("clock","clock",[[24,T.h24],[12,T.h12],["no",T.none]],S.clock||"no");
+  choices("lang","language",[["auto",T.auto],...Object.keys(LANGS).map(c=>[c,LANGS[c].name])],S.language||"auto");
+  toggle("oled",S.oled,"oled","yes","no");toggle("videos",S.videos,"videos","yes","no");toggle("home",S.home,"home","yes","no");toggle("quiet",S.quiet,"mute","yes","no");
+  toggle("never",S.skipped,"game","never","allowed");$("never").disabled=!S.title;
   const tile=$("tile");toggle("tile",S.tile===1);tile.disabled=S.tile===2;tile.querySelector("span").textContent=S.tile===2?T.wait:S.tile===3?T.failed:T.tile_;
   tile.onclick=async()=>{try{S=await ask(S.tile===1?"/tile/remove":"/tile/add",true);show()}catch(e){note(T.lost,true)}};
   $("never").querySelector("b").textContent=T.never;$("never").querySelector("small").textContent=S.title||T.nogame;

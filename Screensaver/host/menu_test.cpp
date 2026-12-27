@@ -15,16 +15,16 @@ int main(int argc, char **) {
     if (argc > 1) { printf("%d\n", menu_start(s)); fflush(stdout); Sleep(INFINITE); }
     check(has(ask("GET /"), "200 OK") && has(ask("GET /"), "const LANGS={") && !has(ask("GET /"), "/*LANGS*/"), "the page with all words");
     for (int i = 1; i < int(scene::ThemeCount); i++) check(has(ask(std::string("GET /theme/") + scene::theme_names[i] + ".jpg"), "image/jpeg"), scene::theme_names[i]);
-    check(has(ask("GET /state"), "\"shown\":\"de\"") && has(ask("GET /state"), "\"theme\":\"sterne\""), "language of the console");
-    check(has(ask("GET /state", "", "evil.example"), "403") && has(ask("POST /set/oled/ja", ""), "403") && !s.settings.oled && !s.changed, "other web sites cannot get in");
-    check(has(ask("POST /set/oled/ja"), "\"oled\":true") && s.changed, "OLED mode on");
-    check(has(ask("POST /set/thema/polarlicht"), "\"theme\":\"polarlicht\"") && has(ask("POST /set/thema/nix"), "400") && s.settings.theme == scene::Aurora, "theme, but not an unknown one");
-    check(has(ask("POST /set/minuten/30"), "\"minutes\":30") && has(ask("POST /set/uhr/nein"), "\"clock\":0") && has(ask("POST /set/helligkeit/50"), "\"brightness\":50"), "time, clock, brightness");
-    check(has(ask("POST /set/sprache/fr"), "\"shown\":\"fr\"") && has(ask("POST /set/sprache/auto"), "\"shown\":\"de\""), "language and back to automatic");
-    check(has(ask("POST /set/spiel/nie"), "\"skipped\":true") && s.settings.skip.size() == 1 && has(ask("POST /set/spiel/erlaubt"), "\"skipped\":false") && s.settings.skip.empty(), "never in this game, and back");
+    check(has(ask("GET /state"), "\"shown\":\"de\"") && has(ask("GET /state"), "\"theme\":\"stars\""), "language of the console");
+    check(has(ask("GET /state", "", "evil.example"), "403") && has(ask("POST /set/oled/yes", ""), "403") && !s.settings.oled && !s.changed, "other web sites cannot get in");
+    check(has(ask("POST /set/oled/yes"), "\"oled\":true") && s.changed, "OLED mode on");
+    check(has(ask("POST /set/theme/aurora"), "\"theme\":\"aurora\"") && has(ask("POST /set/theme/nix"), "400") && s.settings.theme == scene::Aurora, "theme, but not an unknown one");
+    check(has(ask("POST /set/minutes/30"), "\"minutes\":30") && has(ask("POST /set/clock/no"), "\"clock\":0") && has(ask("POST /set/brightness/50"), "\"brightness\":50"), "time, clock, brightness");
+    check(has(ask("POST /set/language/fr"), "\"shown\":\"fr\"") && has(ask("POST /set/language/auto"), "\"shown\":\"de\""), "language and back to automatic");
+    check(has(ask("POST /set/game/never"), "\"skipped\":true") && s.settings.skip.size() == 1 && has(ask("POST /set/game/allowed"), "\"skipped\":false") && s.settings.skip.empty(), "never in this game, and back");
     ask("POST /preview"); check(s.preview, "preview");
-    s.preview = false; s.title = ""; ask("POST /preview"); check(s.preview && has(ask("POST /set/spiel/nie"), "400"), "a preview without a game, but no exception for it");
-    check(has(ask("POST /set/home/nein"), "\"home\":false") && has(ask("POST /set/home/ja"), "\"home\":true") && has(ask("POST /set/stumm/ja"), "\"quiet\":true"), "home menu and sound");
+    s.preview = false; s.title = ""; ask("POST /preview"); check(s.preview && has(ask("POST /set/game/never"), "400"), "a preview without a game, but no exception for it");
+    check(has(ask("POST /set/home/no"), "\"home\":false") && has(ask("POST /set/home/yes"), "\"home\":true") && has(ask("POST /set/mute/yes"), "\"quiet\":true"), "home menu and sound");
     check(has(ask("POST /tile/add", ""), "403") && s.tile == NoTile, "no tile for other web sites");
     check(has(ask("POST /tile/add"), "\"tile\":2") && s.tile_wish == 1 && has(ask("POST /tile/remove"), "\"tile\":2") && s.tile_wish == 1, "add the tile, one change at a time");
     s.tile = HasTile; s.tile_wish = 0; ask("POST /tile/add"); check(!s.tile_wish && has(ask("POST /tile/remove"), "\"tile\":2") && s.tile_wish == 2, "remove it again");

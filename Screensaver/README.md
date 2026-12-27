@@ -48,23 +48,26 @@ Open the menu in one of these ways:
 
 ## Settings
 
-Everything is in the menu. It is stored in `/data/screensaver/einstellungen.txt`, which you can also edit; changes there count
-after a few seconds. The names in the file are German.
+Everything is in the menu. It is stored in `/data/screensaver/settings.txt`, which you can also edit; changes there count after
+a few seconds.
 
 | In the menu | In the file | Default |
 |---|---|---|
-| Theme | `thema`: `sterne`, `schnee`, `polarlicht`, `gluehwuermchen`, `regen`, `glut`, `uhr` or `wechselnd` (a different one each time) | `sterne` |
-| Starts after | `minuten`, 0 = off | `10` |
-| OLED mode | `oled`: `ja` (yes) or `nein` (no) | `nein` |
-| Mute the PS5 meanwhile | `stumm`: `ja` or `nein` | `nein` |
-| Also in the home menu | `home`: `ja` or `nein` | `ja` |
-| Also in video apps | `videos`: `ja` or `nein` | `nein` |
-| Never in the current game | `nicht_bei`: title ids, separated by commas | empty |
-| Brightness | `helligkeit`, 5 to 100 | `100` |
-| Clock | `uhr`: `24`, `12` or `nein` | `24` |
-| Language | `sprache`: `auto`, `en`, `de`, `es`, `pt`, `fr`, `it`, `pl` or `tr` | `auto` |
+| Theme | `theme`: `stars`, `snow`, `aurora`, `fireflies`, `rain`, `embers`, `clock` or `changing` (a different one each time) | `stars` |
+| Starts after | `minutes`, 0 = off | `10` |
+| OLED mode | `oled`: `yes` or `no` | `no` |
+| Mute the PS5 meanwhile | `mute`: `yes` or `no` | `no` |
+| Also in the home menu | `home`: `yes` or `no` | `yes` |
+| Also in video apps | `videos`: `yes` or `no` | `no` |
+| Never in the current game | `never_in`: title ids, separated by commas | empty |
+| Brightness | `brightness`, 5 to 100 | `100` |
+| Clock | `clock`: `24`, `12` or `no` | `24` |
+| Language | `language`: `auto`, `en`, `de`, `es`, `pt`, `fr`, `it`, `pl` or `tr` | `auto` |
 
-From a PC, `tools\minuten.ps1 <PS5-IP> 15` sets the time.
+From a PC, `tools\minutes.ps1 <PS5-IP> 15` sets the time.
+
+Up to version 1.1.0 this file was in German and called `einstellungen.txt`. Newer versions take your settings over at the first
+start and keep the old file as `settings.old.txt`.
 
 ## Good to know
 

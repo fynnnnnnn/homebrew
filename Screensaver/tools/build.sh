@@ -2,7 +2,7 @@
 # build.sh          -> build/screensaver.elf for the PS5, with the helper for SceShellUI inside
 # build.sh soak     -> build/soak.elf: shows each theme, then ten quick rounds
 # build.sh soak 6   -> the same, only the theme with this number
-# build.sh tools    -> build/{minuten,readlog,klog,space,status,tile}.elf, see tools/
+# build.sh tools    -> build/{minutes,readlog,klog,space,status,tile}.elf, see tools/
 # Uses the toolchain and the ShellUI loader of YT Music.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,11 +10,11 @@ export LLVM_CONFIG=/clang64/bin/llvm-config
 S=$(cd ../_toolchain/sdk1440/bin && pwd); CC=$S/prospero-clang; CXX=$S/prospero-clang++
 Y="../Youtube Music"; L="$Y/vendor/shellui-loader"; N=screensaver; [ "${1:-}" = soak ] && N=soak; O=build/ps5$N; mkdir -p "$O"
 if [ "${1:-}" = tools ]; then
-  for t in minuten readlog klog space; do "$CC" -O2 -Wall tools/$t.c -o build/$t.elf & done
+  for t in minutes readlog klog space; do "$CC" -O2 -Wall tools/$t.c -o build/$t.elf & done
   "$CXX" -std=c++20 -O2 -Wall -Isrc tools/status.cpp -lkernel_sys -lSceSystemService -o build/status.elf &
   "$CXX" -std=c++20 -O2 -Wall tools/tile.cpp -o build/tile.elf &
   for j in $(jobs -p); do wait "$j"; done
-  ls -la build/{minuten,readlog,klog,space,status,tile}.elf; exit
+  ls -la build/{minutes,readlog,klog,space,status,tile}.elf; exit
 fi
 tools/assets.sh
 WIN_PY=$(ls -d /c/Users/*/AppData/Local/Programs/Python/Python3*/python.exe | head -1)

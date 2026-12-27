@@ -8,7 +8,7 @@ names = re.findall(r'"(\w+)"', names)
 page = open("src/menu.html", encoding="utf-8").read()
 assert page.count("/*LANGS*/") == 1
 page = page.replace("/*LANGS*/", open("src/menu_lang.js", encoding="utf-8").read()).encode()
-themes = ["sterne", "schnee", "regen", "gluehwuermchen", "polarlicht", "glut"]
+themes = ["stars", "snow", "rain", "fireflies", "aurora", "embers"]
 files = [("/", "text/html; charset=utf-8", page), ("/icon.png", "image/png", open(f"{thumbs}/icon.png", "rb").read())]
 files.append(("/icon512.png", "image/png", open(f"{thumbs}/icon512.png", "rb").read()))
 files += [(f"/theme/{t}.jpg", "image/jpeg", open(f"{thumbs}/{t}.jpg", "rb").read()) for t in themes]
