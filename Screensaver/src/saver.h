@@ -12,7 +12,7 @@
 struct Settings {
     double minutes = 10; // 0: off
     int theme = scene::Stars, clock = 24, brightness = 100; // clock: 0, 12 or 24
-    bool oled = false, videos = false;
+    bool oled = false, videos = false, home = true, quiet = false; // home: also without a game. quiet: no sound meanwhile
     std::string language; // empty: like the console
     std::vector<std::string> skip; // title ids
 };
@@ -50,6 +50,8 @@ inline bool set(Settings &s, const std::string &key, std::string value) {
         s.brightness = int(v);
     } else if (key == "oled") { if (!yes && !no) return false; s.oled = yes; }
     else if (key == "videos") { if (!yes && !no) return false; s.videos = yes; }
+    else if (key == "home") { if (!yes && !no) return false; s.home = yes; }
+    else if (key == "stumm") { if (!yes && !no) return false; s.quiet = yes; }
     else if (key == "sprache") {
         if (value == "auto") value = "";
         if (!value.empty() && find_language(value) < 0) return false;
@@ -88,6 +90,8 @@ inline std::string settings_text(const Settings &s) { // the menu writes this
            "\n\n# Uhrzeit: 24, 12 oder nein\nuhr = " + (s.clock ? std::to_string(s.clock) : "nein") +
            "\n\n# 5 bis 100 Prozent\nhelligkeit = " + std::to_string(s.brightness) +
            "\n\n# Schont OLED-Fernseher: höchstens halbe Helligkeit, die Uhr wandert öfter, nach 20 Minuten ganz schwarz\noled = " + (s.oled ? "ja" : "nein") +
+           "\n\n# Auch im Home-Menü angehen, ohne Spiel\nhome = " + (s.home ? "ja" : "nein") +
+           "\n\n# Den Ton der PS5 so lange ausschalten. Spielt YT Music gerade, bleibt er an\nstumm = " + (s.quiet ? "ja" : "nein") +
            "\n\n# Auch bei Video-Apps angehen\nvideos = " + (s.videos ? "ja" : "nein") +
            "\n\n# Bei diesen Spielen nie angehen, mit Komma getrennt, zum Beispiel: PPSA12345, CUSA12345\nnicht_bei = " + skip +
            "\n\n# auto (wie die PS5), de, en, es, pt, fr, it, pl oder tr\nsprache = " + (s.language.empty() ? "auto" : s.language) + "\n";
@@ -99,17 +103,25 @@ inline bool allowed(const Settings &s, const std::string &title, bool video) {
     return s.videos || !video;
 }
 
+// Where we are: the number of the app in front, kHome in the home menu and other parts of the system, 0 if there is nothing to cover.
+// home: what the interface says. The app may still be open behind the home menu
+constexpr int kHome = -1;
+inline int place(bool home, int app) { return home ? kHome : app > 0 ? app : 0; }
+inline int music_state(const std::string &answer) { // of YT Music: 1 plays, 0 paused, -1 no answer
+    return answer.find("\"paused\":false") != std::string::npos ? 1 : answer.find("\"paused\":true") != std::string::npos ? 0 : -1;
+}
+
 struct Automatic {
     enum Action { None, Show, Hide };
     double last_input = 0, previous = 0, not_before = 0;
-    int app = 0;
+    int app = 0; // see place()
     // input: something was pressed since the last call. ready: a controller can be read, so it can be ended again
     Action step(double t, bool input, int now_app, bool may, bool ready, bool on_screen, double minutes) {
         if (t - previous > 5) input = true; // the console was in rest mode
         previous = t;
         if (now_app != app) { app = now_app; input = true; } // the time starts with the game
         if (input) last_input = t;
-        const bool wanted = app > 0 && may && ready && minutes > 0;
+        const bool wanted = app && may && ready && minutes > 0;
         if (on_screen) return input || !wanted ? Hide : None;
         return wanted && t - last_input >= minutes * 60 && t >= not_before ? Show : None;
     }

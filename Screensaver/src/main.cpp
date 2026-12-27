@@ -10,6 +10,7 @@
 #include "tile.h"
 #include <algorithm>
 #include <arpa/inet.h>
+#include <atomic>
 #include <csignal>
 #include <cstdarg>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/user.h>
 #include <thread>
 #include <time.h>
@@ -165,6 +167,7 @@ static bool is_video(const std::string &title) {
 static const char kMissing[] = "functions are missing on this firmware";
 static int channel = -1;
 static uint32_t number;
+static bool quiet; // no sound while the black screen is there
 static Answer last;
 static double heard;
 static uint32_t time_of_day() {
@@ -177,6 +180,7 @@ static void send_message(Message m) {
     m.build = HELPER_BUILD;
     m.number = ++number;
     m.day_seconds = time_of_day();
+    m.quiet = quiet;
     send(channel, &m, sizeof m, MSG_DONTWAIT);
 }
 static Message command(helper::Command c) { Message m{}; m.command = c; return m; }
@@ -213,7 +217,7 @@ static bool load_helper(int pid, std::string &problem) {
         intptr_t v = handle ? kernel_dynlib_dlsym(pid, handle, w.name) : 0;
         char nid[12]{};
         if (handle && !v && nid_encode(w.name, nid)) v = kernel_dynlib_resolve(pid, handle, nid);
-        if (!v) { note("MISSING %s", w.name); problem = kMissing; return false; }
+        if (!v) { note("MISSING %s", w.name); if (i < helper::needed_functions) { problem = kMissing; return false; } }
         ((void **)((char *)&f + 16))[i] = (void *)v;
     }
     unsigned char *elf = (unsigned char *)malloc(helper_blob_size), *place = nullptr;
@@ -323,6 +327,39 @@ static int change_tile(bool add) { // about 10 seconds; the new state
     if (add) write_file(kTileDone, "1", 1); else unlink(kTileDone);
     return add ? HasTile : NoTile;
 }
+// ---- music ---- YT Music in the background would be muted as well, so the sound stays on while it plays
+static std::atomic<bool> music_wanted{false};
+static std::atomic<int> music{-1}; // -1 not known yet, 0 no music, 1 music
+static bool plays(int port) { // it answers the console itself without a code
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    timeval limit{};
+    limit.tv_sec = 2;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(uint16_t(port));
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    std::string text;
+    if (!connect(fd, (sockaddr *)&a, sizeof a)) {
+        const std::string request = "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\nConnection: close\r\n\r\n";
+        send(fd, request.data(), request.size(), MSG_NOSIGNAL);
+        char b[4096];
+        for (ssize_t n; text.size() < 262144 && (n = recv(fd, b, sizeof b, 0)) > 0;) text.append(b, size_t(n));
+    }
+    close(fd);
+    return music_state(text) == 1;
+}
+static void watch_music() {
+    for (;; usleep(1500000)) {
+        if (!music_wanted) { music = -1; continue; }
+        const bool now = plays(9301) || plays(9303); // YT Music, and another player that answers the same way
+        if (music != int(now)) note("music in the background: %s", now ? "yes" : "no");
+        music = now;
+    }
+}
+
 static void put_pictures() { // into the /Temp of SceShellUI, which is on the SSD; without them there is only the clock
     unsigned good = 0, folders = 0;
     for (int i = 0; i < 4; i++) {
@@ -358,6 +395,7 @@ static Message show_message(const Settings &s, uint64_t slot, uint64_t expected)
     return m;
 }
 static void note_speed() {
+    note("drawn in front of %u, draw count %u, sound %s (%x)", last.front, last.draw_count, last.muted ? "off" : "on", last.mute_result);
     note("theme drawn: %u images, made in %.1f ms, %u steps, %.2f ms each, longest %.1f ms, removed in %.1f ms%s", last.boxes, last.make_us / 1e3, last.steps, last.steps ? last.step_us / 1e3 / last.steps : 0,
          last.step_max_us / 1e3, last.remove_us / 1e3, last.missing >> 63 ? ", IMAGES MISSING" : "");
 }
@@ -390,10 +428,14 @@ int main() {
     int pid = shell_pid();
     std::string problem;
     if (pid <= 0 || !start_helper(pid, problem)) { note("not started: %s", pid <= 0 ? "no SceShellUI" : problem.c_str()); tell(problem == kMissing ? NoSupport : NotStarted); return 1; }
-#ifdef SOAK // tools/build.sh soak: each theme for six seconds, then ten quick rounds
+#ifdef SOAK // tools/build.sh soak: each theme for six seconds, then ten quick rounds. In the home menu or over a game; every second round is silent
     {
         uint64_t slot = 0, expected = 0;
-        if (sceSystemServiceGetAppIdOfRunningBigApp() <= 0) { tell("Test: no game is open"); return 1; }
+        const double until = seconds() + 2;
+        while (!last.front && seconds() < until) { usleep(100000); ask(helper::Report, 0.2); }
+        const uint32_t front = last.front;
+        if (!place(helper::at_home(front), sceSystemServiceGetAppIdOfRunningBigApp())) { tell("Test: nothing in front"); return 1; }
+        note("in front: %u (1 game, 2 home menu, 3 system)", front);
         if (!find_slot(pid, slot, expected)) { tell("Test: no safe entry"); return 1; }
         tell("Test: 60 s");
         sleep(6);
@@ -407,24 +449,26 @@ int main() {
             Settings s;
             s.theme = quick ? 1 + rounds % (scene::ThemeCount - 1) : (rounds + 1) % scene::ThemeCount;
             s.oled = !quick && s.theme == scene::Clock;
+            quiet = rounds & 1;
             const double t = seconds();
             send_message(show_message(s, slot, expected));
             while (seconds() - t < 2 && last.state != helper::Shown) { usleep(20000); ask(helper::Report, 0.2); }
             const bool came = last.state == helper::Shown;
             const double shown = seconds() - t;
             while (came && seconds() - t < (quick ? 0.7 : 6.5) && last.state == helper::Shown) { usleep(100000); ask(helper::Report, 0.2); }
-            const bool stayed = last.state == helper::Shown;
+            const bool stayed = last.state == helper::Shown, sound = last.muted == uint32_t(quiet) && !last.mute_result, drawn = quick || last.draw_count > 0;
             const double h = seconds();
             ask(helper::Hide, 1);
-            while (seconds() - h < 2 && last.hooked) { usleep(20000); ask(helper::Report, 0.2); }
+            while (seconds() - h < 2 && (last.hooked || last.muted)) { usleep(20000); ask(helper::Report, 0.2); }
             uint64_t now = 0;
             { Rights rights; if (rights.ok) mdbg_copyout(pid, (intptr_t)slot, &now, 8); }
             note("round %d %s: shown=%d after %.2f, stayed=%d, gone after %.2f, calls %u, state %u, failed step %s, entry back %d", rounds + 1, theme_text(s.theme).c_str(), came, shown, stayed, seconds() - h, last.frames, last.state,
                  helper::step_name(last.failed_step), now == expected);
+            note("silent %d, sound right: %d, sound back: %d, on the screen: %d", quiet, sound, !last.muted, drawn);
             note_speed();
             shell_pid();
             note("SceShellUI uses %ld MB", shell_pages / 64);
-            good += came && stayed && !(last.missing >> 63) && (last.boxes > 0 || s.theme == scene::Clock) && now == expected && last.state == helper::Gone;
+            good += came && stayed && sound && !last.muted && drawn && !(last.missing >> 63) && (last.boxes > 0 || s.theme == scene::Clock) && now == expected && last.state == helper::Gone;
             if (last.state == helper::Failed) break;
 #ifdef ONLY
             tell("Test: OK");
@@ -432,11 +476,21 @@ int main() {
 #endif
             usleep(400000);
         }
+        quiet = false;
+        ask(helper::Hide, 1);
         note("RESULT %d of %d, SceShellUI still the same: %d", good, scene::ThemeCount + 10, shell_pid() == pid);
         tell("Test: " + std::to_string(good) + " / " + std::to_string(scene::ThemeCount + 10));
         return 0;
     }
 #endif
+    static const char muted_mark[] = FOLDER "/stumm"; // the sound is off because of us
+    struct stat mark{};
+    if (!stat(muted_mark, &mark)) { // the last copy could not switch it on again
+        const bool ok = ask(helper::Loud, 2);
+        note("sound was still off, now on: %d, %x", ok && !last.muted, last.mute_result);
+        if (ok && !last.muted) unlink(muted_mark);
+    }
+    std::thread(watch_music).detach();
     shared.tile = has_tile() ? HasTile : NoTile;
     const bool menu = menu_start(shared);
     if (!menu || !tell_menu(when(settings.minutes))) tell(say(Name) + "\n" + when(settings.minutes));
@@ -444,9 +498,9 @@ int main() {
     Automatic automatic;
     automatic.previous = automatic.last_input = seconds();
     uint64_t slot = 0, expected = 0;
-    uint32_t inputs = last.inputs, state = last.state;
+    uint32_t inputs = last.inputs, state = last.state, muted = 0;
     double file_checked = 0, asked = 0, drawn = -1000, preview_until = 0;
-    int failures = 0, restarts = 0, app = 0;
+    int failures = 0, restarts = 0, app = 0, where = 0;
     std::string title;
     bool may = false, video = false, input_seen = false;
     for (;;) {
@@ -474,7 +528,7 @@ int main() {
         if (menu_changed) {
             file = settings_text(settings);
             if (!write_file(path, file.data(), file.size())) note("the settings file cannot be written");
-            note("menu: %s, %g minutes, oled %d, brightness %d, clock %d, videos %d, language %s", theme_text(settings.theme).c_str(), settings.minutes, settings.oled, settings.brightness, settings.clock, settings.videos, settings.language.empty() ? "auto" : settings.language.c_str());
+            note("menu: %s, %g minutes, oled %d, brightness %d, clock %d, videos %d, home %d, quiet %d, language %s", theme_text(settings.theme).c_str(), settings.minutes, settings.oled, settings.brightness, settings.clock, settings.videos, settings.home, settings.quiet, settings.language.empty() ? "auto" : settings.language.c_str());
             may = allowed(settings, title, video);
             file_checked = t;
         } else if (t - file_checked > 5) {
@@ -507,6 +561,7 @@ int main() {
             slot = 0;
             put_pictures();
             if (pid <= 0 || !start_helper(pid, problem)) { note("not started again: %s", problem.c_str()); tell(Restarted); break; }
+            if (!stat(muted_mark, &mark)) ask(helper::Loud, 2);
             inputs = last.inputs;
             input_seen = false;
             continue;
@@ -536,7 +591,17 @@ int main() {
             may = allowed(settings, title, video);
             note("app in front: %08x %s", (unsigned)app, app <= 0 ? "" : may ? "(allowed)" : "(never here)");
         }
-        const auto action = automatic.step(t, input, app, may || t < preview_until, last.pads > 0 && input_seen, on_screen, t < preview_until ? 4 / 60.0 : settings.minutes);
+        const bool home = helper::at_home(last.front);
+        const int now_where = place(home, app);
+        if (now_where != where) { where = now_where; note("now in the %s", home ? "home menu" : where ? "app" : "nothing"); }
+        music_wanted = settings.quiet && (on_screen || t - automatic.last_input > 2);
+        quiet = music_wanted && music == 0;
+        if (last.muted != muted) {
+            muted = last.muted;
+            note("sound %s, %x", muted ? "off" : "on", last.mute_result);
+            if (muted) write_file(muted_mark, "1", 1); else unlink(muted_mark);
+        }
+        const auto action = automatic.step(t, input, where, (home ? settings.home : may) || t < preview_until, last.pads > 0 && input_seen, on_screen, t < preview_until ? 4 / 60.0 : settings.minutes);
         if (t < preview_until && on_screen) preview_until = t + 5; // it may stay
         if (action == Automatic::Hide) send_message(command(helper::Hide));
         if (action == Automatic::Show && !last.hooked) {

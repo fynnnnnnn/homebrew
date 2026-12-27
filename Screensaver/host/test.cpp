@@ -30,11 +30,11 @@ long recvfrom(int, void *d, std::size_t, int, sockaddr *, socklen_t *) {
 long sendto(int, const void *d, std::size_t n, int, sockaddr *, int) { std::lock_guard g(lock); memcpy(&from_helper, d, n); return long(n); }
 static std::uint64_t day_ms = 43200000, day_since; // the time of day at day_since
 static void set_time(std::uint64_t ms) { day_since = now_ms(); day_ms = ms; }
-static std::uint32_t want_theme = scene::Clock, want_oled, want_clock = 24;
+static std::uint32_t want_theme = scene::Clock, want_oled, want_clock = 24, want_quiet;
 static Answer ask(Command c, std::uint64_t at = 0, std::uint64_t expect = 0) {
     static std::uint32_t n;
     Message m{};
-    m.magic = magic; m.build = HELPER_BUILD; m.command = c; m.number = ++n; m.day_seconds = std::uint32_t((day_ms + now_ms() - day_since) / 1000); m.clock = want_clock; m.theme = want_theme; m.oled = want_oled; m.brightness = 100; m.seed = 5; m.slot = at; m.expected = expect;
+    m.magic = magic; m.build = HELPER_BUILD; m.command = c; m.number = ++n; m.day_seconds = std::uint32_t((day_ms + now_ms() - day_since) / 1000); m.clock = want_clock; m.theme = want_theme; m.oled = want_oled; m.brightness = 100; m.seed = 5; m.quiet = want_quiet; m.slot = at; m.expected = expect;
     { std::lock_guard g(lock); to_helper.push_back(m); }
     for (int i = 0; i < 200; i++) { wait_ms(5); std::lock_guard g(lock); if (from_helper.number == n) return from_helper; }
     check(false, "the helper answers");
@@ -55,14 +55,19 @@ static std::uint64_t scene_table[400];
 static Object game_scene{scene_table, "LayerScene", {}, "", nullptr, false}, root{scene_table, "RootWidget", {}, "", nullptr, false};
 static float width = 1920, height = 1080;
 static int updates;
+static std::uint32_t front = helper::Game, draws = 3;
+static std::string asked_layer;
+static std::atomic<int> all_mute{0}, mute_calls{0}, mute_error{0};
 static void on_update(void *) { updates++; }
 static void *name(const std::string &s) { return (void *)names.insert(s).first->c_str(); }
 static void *invoke(void *method, void *object, void **a, void **exception) {
     const std::string m = (const char *)method;
     Object *o = (Object *)object;
-    if (m == "LayerManager.FindContainerSceneByPath") return no_game ? nullptr : &game_scene;
+    if (m == "LayerManager.GetFocusLayer") return &front;
+    if (m == "LayerManager.FindContainerSceneByPath") { asked_layer = ((Object *)a[0])->text; return no_game ? nullptr : &game_scene; }
     if (std::this_thread::get_id() != ui) wrong_thread = true;
     if (m == "Scene.get_RootWidget") return &root;
+    if (m == "Scene.get_LastDrawCount") return &draws;
     if (m == "Widget.get_Width") return &width;
     if (m == "Widget.get_Height") return &height;
     if (m == "Widget.AppendChild") {
@@ -116,6 +121,7 @@ static void fill() {
     h.mono_gchandle_new = [](void *o, int) { held.insert((Object *)o); handles.push_back(o); return std::uint32_t(handles.size()); };
     h.mono_gchandle_get_target = [](std::uint32_t i) { return handles[i - 1]; };
     h.mono_gchandle_free = [](std::uint32_t i) { held.erase((Object *)handles[i - 1]); };
+    h.sceAudioOutSetAllMute = [](int on) { mute_calls++; if (mute_error) return mute_error.load(); all_mute = on; return 0; };
     memcpy((void *)&helper_functions, &h, sizeof h);
 }
 
@@ -236,17 +242,57 @@ static void test_helper() {
     check(!wrong_thread, "drawing only on the thread of the interface");
 }
 
+static void test_home_and_sound() { // in a run of its own
+    start_interface();
+    const std::uint64_t at = (std::uint64_t)&scene_table[314], there = (std::uint64_t)on_update;
+    ask(Look);
+    wait_ms(700);
+    check(ask(Report).front == helper::Game && ask(Survey).table == (std::uint64_t)scene_table && asked_layer == "Game", "over a game: the layer of the game");
+    ask(Show, at, there);
+    check(reach(Shown, 800) && asked_layer == "Game" && !all_mute && !mute_calls, "the sound stays on if nobody wants it off");
+    ask(Hide); reach(Gone, 500); wait_ms(50);
+    front = helper::TopMenu; wait_ms(700);
+    check(at_home(ask(Report).front), "the home menu is noticed");
+    want_quiet = 1; wait_ms(200); ask(Report); wait_ms(100);
+    check(!all_mute, "without the black screen the sound stays on");
+    ask(Show, at, there);
+    check(reach(Shown, 800) && asked_layer == "SystemOverlay", "in the home menu: the layer above everything");
+    wait_ms(100);
+    check(all_mute == 1 && ask(Report).muted, "the sound is off while it is there");
+    for (int i = 0; i < 30 && !ask(Report).draw_count; i++) wait_ms(100); // it looks every 64 pictures
+    check(ask(Report).draw_count == 3, "the interface says that it is drawn");
+    want_quiet = 0; ask(Report); wait_ms(100);
+    check(!all_mute && ask(Report).state == Shown, "music starts: sound on, the picture stays");
+    want_quiet = 1; ask(Report); wait_ms(100);
+    check(all_mute == 1, "music ends: sound off again");
+    buttons = 0x4000; wait_ms(100);
+    check(!all_mute && children.empty(), "a button brings the sound back within 100 ms");
+    buttons = 0; reach(Gone, 500); wait_ms(100);
+    ask(Show, at, there); reach(Shown, 800); wait_ms(100);
+    mute_error = -5; ask(Hide); wait_ms(300);
+    check(all_mute == 1 && ask(Report).muted, "an error when switching it on is noticed");
+    const int calls = mute_calls;
+    mute_error = 0; wait_ms(1200);
+    check(!all_mute && !ask(Report).muted && mute_calls > calls, "and tried again");
+    ask(Show, at, there); reach(Shown, 800); wait_ms(100);
+    const bool off = all_mute;
+    wait_ms(5600); // the payload is gone
+    check(off && !all_mute && children.empty(), "the sound comes back if the payload is gone");
+    all_mute = 1; ask(Loud);
+    check(!all_mute, "sound on after a crash");
+    check(!wrong_thread, "drawing only on the thread of the interface");
+}
 static void test_settings() {
     const Settings d = parse_settings(settings_text(Settings{}));
-    check(d.minutes == 10 && d.clock == 24 && d.theme == scene::Stars && !d.oled && d.brightness == 100 && !d.videos && d.skip.empty() && d.language.empty(), "the settings file that is written has the defaults");
+    check(d.minutes == 10 && d.clock == 24 && d.theme == scene::Stars && !d.oled && d.brightness == 100 && !d.videos && d.home && !d.quiet && d.skip.empty() && d.language.empty(), "the settings file that is written has the defaults");
     const Settings s = parse_settings("\xef\xbb\xbfminuten = 2,5\r\nuhr=nein\r\nvideos = ja\r\nnicht_bei = PPSA12345 , CUSA00001\r\n");
     check(s.minutes == 2.5 && !s.clock && s.videos && s.skip == std::vector<std::string>({"PPSA12345", "CUSA00001"}), "Windows line ends, comma, list");
     Settings all;
     bool same = true;
     for (int i = 0; i <= int(scene::ThemeCount); i++) {
-        all.theme = i == int(scene::ThemeCount) ? kChanging : i; all.minutes = i * 1.5; all.oled = i & 1; all.videos = i & 2; all.clock = i % 3 * 12; all.brightness = 25 + i; all.language = language_codes[i]; all.skip = {"PPSA12345", "CUSA00001"};
+        all.theme = i == int(scene::ThemeCount) ? kChanging : i; all.minutes = i * 1.5; all.oled = i & 1; all.videos = i & 2; all.home = i & 1; all.quiet = i & 2; all.clock = i % 3 * 12; all.brightness = 25 + i; all.language = language_codes[i]; all.skip = {"PPSA12345", "CUSA00001"};
         const Settings b = parse_settings(settings_text(all));
-        same &= b.theme == all.theme && b.minutes == all.minutes && b.oled == all.oled && b.videos == all.videos && b.clock == all.clock && b.brightness == all.brightness && b.language == all.language && b.skip == all.skip;
+        same &= b.theme == all.theme && b.minutes == all.minutes && b.oled == all.oled && b.videos == all.videos && b.home == all.home && b.quiet == all.quiet && b.clock == all.clock && b.brightness == all.brightness && b.language == all.language && b.skip == all.skip;
     }
     check(same, "everything survives saving and reading");
     check(parse_settings("uhr = ja\nthema = quatsch\nsprache = xx\nhelligkeit = 900\nnicht_bei = <b>,PPSA1").clock == 24 && parse_settings("thema = quatsch").theme == scene::Stars && parse_settings("sprache = xx").language.empty() && parse_settings("helligkeit = 900").brightness == 100 &&
@@ -254,19 +300,25 @@ static void test_settings() {
     check(parse_settings("minuten = -3").minutes == 10 && parse_settings("minuten = abc").minutes == 10 && parse_settings("minuten = 0").minutes == 0, "nonsense keeps the default, 0 is off");
     check(!allowed(d, "PPSA1", is_video_app(65536, "")) && allowed(d, "PPSA1", is_video_app(0, "")) && allowed(d, "", is_video_app(-1, "")), "video apps are left out, games and unknown titles not");
     check(is_video_app(-1, "gde") && !is_video_app(-1, "gd"), "the same for PS4 titles");
+    check(parse_settings("minuten = 1\nvideos = nein\n").home && !parse_settings("home = nein").home && parse_settings("stumm = ja").quiet, "a file of version 1.0: also in the home menu, with sound");
+    check(place(false, 7) == 7 && place(true, 7) == kHome && place(true, -5) == kHome && !place(false, -5), "game, game behind the home menu, no game, nothing");
+    check(music_state("{\"paused\":false}") == 1 && music_state("{\"paused\":true}") == 0 && music_state("") == -1, "is music playing?");
     check(!allowed(s, "PPSA12345", false) && allowed(s, "PPSA99999", true), "own list");
 }
 static void test_automatic() {
     Automatic a;
     double t = 0, shown_at = -1;
     const auto run = [&](double until, int app, bool may, bool ready, double minutes) { for (; t < until && shown_at < 0; t += 0.05) if (a.step(t, false, app, may, ready, false, minutes) == Automatic::Show) shown_at = t; };
-    run(700, -1, true, true, 10); check(shown_at < 0, "never without a game");
+    run(700, 0, true, true, 10); check(shown_at < 0, "never if nothing is in front");
     run(1200, 5, true, true, 10); check(shown_at < 0, "the time starts with the game");
     a.step(t, true, 5, true, true, false, 10); const double pressed = t;
     run(3000, 5, true, true, 10); check(shown_at > pressed + 599 && shown_at < pressed + 601, "ten minutes after the last input");
     check(a.step(t, false, 5, true, true, true, 10) == Automatic::None, "stays");
     check(a.step(t, true, 5, true, true, true, 10) == Automatic::Hide, "goes at an input");
     check(a.step(t, false, 6, true, true, true, 10) == Automatic::Hide, "goes when the game changes");
+    shown_at = -1; const double home = t; run(t + 700, kHome, true, true, 10); check(shown_at > home + 599 && shown_at < home + 601, "in the home menu, too: the time starts there");
+    check(a.step(t, false, 6, true, true, true, 10) == Automatic::Hide, "goes when a game comes to the front");
+    shown_at = -1; run(t + 700, kHome, false, true, 10); check(shown_at < 0, "not in the home menu if that is switched off");
     shown_at = -1; run(t + 700, 6, false, true, 10); check(shown_at < 0, "not for a video app");
     run(t + 700, 6, true, false, 10); check(shown_at < 0, "not without a readable controller");
     run(t + 700, 6, true, true, 0); check(shown_at < 0, "not when switched off");
@@ -274,7 +326,7 @@ static void test_automatic() {
 }
 int main(int argc, char **argv) {
     const std::string part = argc > 1 ? argv[1] : "";
-    if (part == "helper") test_helper(); else if (part == "themes1") test_themes(1, 3); else if (part == "themes2") test_themes(4, 6); else { test_settings(); test_automatic(); }
+    if (part == "helper") test_helper(); else if (part == "home") test_home_and_sound(); else if (part == "themes1") test_themes(1, 3); else if (part == "themes2") test_themes(4, 6); else { test_settings(); test_automatic(); }
     printf("%s\n", bad ? "FAILED" : "PASSED");
     fflush(stdout);
     _Exit(bad ? 1 : 0);

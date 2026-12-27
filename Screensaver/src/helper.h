@@ -6,10 +6,13 @@
 namespace helper {
 constexpr std::uint16_t port = 9315;
 constexpr std::uint32_t magic = 0x53435256; // "SCRV"
-// Report: only ask. Look: find the drawing functions. Survey: find the function called for each picture (needs a game).
-// Show / Hide: the black screen. Retire: give the port to a newer helper and sleep for good.
-enum Command : std::uint32_t { Report = 1, Look, Survey, Show, Hide, Retire };
+// Report: only ask. Look: find the drawing functions. Survey: find the function called for each picture.
+// Show / Hide: the black screen. Retire: give the port to a newer helper and sleep for good. Loud: sound on, whatever was before.
+enum Command : std::uint32_t { Report = 1, Look, Survey, Show, Hide, Retire, Loud };
 enum State : std::uint32_t { Idle = 0, Wanted, Drawing, Shown, Gone, Failed };
+// What is in front: LayerManager.FocusLayer of the interface. TopMenu is the home menu, ShellApp a part of the system such as the settings
+enum Front : std::uint32_t { Unknown = 0, Game, TopMenu, ShellApp };
+inline bool at_home(std::uint32_t front) { return front == TopMenu || front == ShellApp; }
 
 // Both have a fixed size, so that a helper of any later build understands Retire
 struct alignas(128) Message {
@@ -17,6 +20,7 @@ struct alignas(128) Message {
     std::uint32_t day_seconds, clock;  // the time of day; 0 no clock, 24 or 12 hours
     std::uint32_t theme, brightness, oled, seed; // see scene.h; percent
     std::uint64_t slot, expected;      // Show: the entry in the table of virtual functions, and what must be there
+    std::uint32_t quiet;               // in every message: no sound of the console while the black screen is there
 };
 struct alignas(128) Answer {
     std::uint32_t magic, build, number;
@@ -28,6 +32,9 @@ struct alignas(128) Answer {
     std::uint64_t table, code;    // Survey: the table of the game's scene, and its OnUpdate
     float width, height;
     std::uint32_t boxes, steps, step_us, step_max_us, make_us, remove_us; // how much time drawing takes; step_us: all together
+    std::uint32_t front;          // see Front
+    std::uint32_t muted, mute_result; // the sound is off because of us; what the console said to the last change
+    std::uint32_t draw_count;     // of the scene we are in, from the interface itself: 0 if it is not on the screen
 };
 static_assert(sizeof(Message) == 128 && sizeof(Answer) == 128);
 
@@ -57,7 +64,8 @@ static_assert(sizeof(Message) == 128 && sizeof(Answer) == 128);
     F("", void *, mono_compile_method, (void *)) \
     F("", std::uint32_t, mono_gchandle_new, (void *, int)) \
     F("", void *, mono_gchandle_get_target, (std::uint32_t)) \
-    F("", void, mono_gchandle_free, (std::uint32_t))
+    F("", void, mono_gchandle_free, (std::uint32_t)) \
+    F("libSceAudioOut.sprx", int, sceAudioOutSetAllMute, (int))
 struct Functions {
     unsigned char mark[16];
 #define F(library, result, name, arguments) result (*name) arguments;
@@ -72,6 +80,7 @@ inline const FunctionName function_names[] = {
 };
 constexpr unsigned function_count = sizeof function_names / sizeof *function_names;
 static_assert(sizeof(Functions) == 16 + function_count * 8);
+constexpr unsigned needed_functions = function_count - 1; // without the last one, there is only no way to mute
 #define HELPER_MARK {0x6d, 0xa7, 0x12, 0xd8, 0x55, 0x6b, 0xf0, 0x81, 0x2c, 0x99, 0x4d, 0xe3, 0x70, 0xbe, 0x05, 0x1f}
 
 // Classes and methods of the interface. kind: c class, m method, g getter, s setter
@@ -81,7 +90,8 @@ enum Item : unsigned {
     FindScene, GetRoot, Append, Remove, Dispose, GetWidth, GetHeight,
     BoxName, BoxX, BoxY, BoxWidth, BoxHeight, BoxOpacity, BoxScale, BoxLoad,
     LabelName, LabelX, LabelY, LabelOpacity, LabelText, LabelFont, LabelColor, LabelFitW, LabelFitH, FontNew, ColorNew,
-    ItemCount
+    FocusLayer, DrawCount,
+    ItemCount, NeededItems = FocusLayer // without the others: only over games, as before
 };
 #define PUI2 "Sce.PlayStation.PUI.UI2"
 inline const Want wanted[ItemCount] = {
@@ -92,6 +102,7 @@ inline const Want wanted[ItemCount] = {
     {'s', "ImageBox", "Name", 0}, {'s', "ImageBox", "X", 0}, {'s', "ImageBox", "Y", 0}, {'s', "ImageBox", "Width", 0}, {'s', "ImageBox", "Height", 0}, {'s', "ImageBox", "Opacity", 0}, {'s', "ImageBox", "ImageScaleType", 0}, {'m', "ImageBox", "LoadAsync", 1},
     {'s', "Label", "Name", 0}, {'s', "Label", "X", 0}, {'s', "Label", "Y", 0}, {'s', "Label", "Opacity", 0}, {'s', "Label", "Text", 0}, {'s', "Label", "Font", 0}, {'s', "Label", "TextColor", 0},
     {'s', "Label", "FitWidthToText", 0}, {'s', "Label", "FitHeightToText", 0}, {'m', "UIFont", ".ctor", 3}, {'m', "UIColor", ".ctor", 4},
+    {'m', "LayerManager", "GetFocusLayer", 0}, {'g', "Scene", "LastDrawCount", 0},
 };
 // What the helper is doing, for the log. Steps up to 39 are the entries of wanted.
 enum Step : std::uint32_t { Domain = 40, Attach, OpenPui, OpenAppSystem, Picture, Ready, FindGame, Root, Size, MakeBox, LoadBox, MakeFont, MakeColor, MakeLabel, AddBox, AddLabel, Drawn, Text, TakeAway, Removed, MakeSprites, Moving };

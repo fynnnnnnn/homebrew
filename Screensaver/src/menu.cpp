@@ -30,7 +30,7 @@ static std::string state_json(const Shared &s) { // all texts in it are from fix
     snprintf(minutes, sizeof minutes, "%g", o.minutes);
     const auto yes = [](bool b) { return std::string(b ? "true" : "false"); };
     return "{\"minutes\":" + std::string(minutes) + ",\"theme\":\"" + theme_text(o.theme) + "\",\"clock\":" + std::to_string(o.clock) + ",\"brightness\":" + std::to_string(o.brightness) + ",\"oled\":" + yes(o.oled) +
-           ",\"videos\":" + yes(o.videos) + ",\"language\":\"" + o.language + "\",\"shown\":\"" + language_codes[s.spoken()] + "\",\"title\":\"" + (title_id(s.title) ? s.title : "") + "\",\"skipped\":" + yes(skipped) + ",\"tile\":" + std::to_string(s.tile) + "}";
+           ",\"videos\":" + yes(o.videos) + ",\"home\":" + yes(o.home) + ",\"quiet\":" + yes(o.quiet) + ",\"language\":\"" + o.language + "\",\"shown\":\"" + language_codes[s.spoken()] + "\",\"title\":\"" + (title_id(s.title) ? s.title : "") + "\",\"skipped\":" + yes(skipped) + ",\"tile\":" + std::to_string(s.tile) + "}";
 }
 static std::string answer(const char *status, const char *type, const std::string &body, const char *cache = "no-store") {
     return std::string("HTTP/1.1 ") + status + "\r\nContent-Type: " + type + "\r\nCache-Control: " + cache +
@@ -70,7 +70,7 @@ std::string menu_answer(Shared &shared, const std::string &head, int port) {
     // A header of our own: no other web page can send it
     if (method != "POST" || header(head, "x-screensaver") != "1") return answer("403 Forbidden", "text/plain", "");
     std::lock_guard g(shared.lock);
-    if (path == "/preview") { shared.preview = !shared.title.empty(); return answer("200 OK", "application/json", state_json(shared)); }
+    if (path == "/preview") { shared.preview = true; return answer("200 OK", "application/json", state_json(shared)); }
     if (path == "/tile/add" || path == "/tile/remove") {
         const bool add = path == "/tile/add";
         if (shared.tile != TileBusy && add != (shared.tile == HasTile)) { shared.tile = TileBusy; shared.tile_wish = add ? 1 : 2; }

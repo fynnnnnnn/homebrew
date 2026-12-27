@@ -27,7 +27,7 @@ isn't.
 | Payload | What it does | Tested on | Untested, might work |
 |---|---|---|---|
 | [YT Music](Youtube%20Music/README.md) | YouTube Music in the background, even while you play | ✅ 14.40 | 🟡 14.00 to 14.42 · 🟠 1.00 to 13.60 |
-| [Screensaver](Screensaver/README.md) | Moving pictures or a clock over a running game when nobody plays, with an OLED mode | ✅ 14.40 | 🟠 others |
+| [Screensaver](Screensaver/README.md) | Moving pictures or a clock over a running game or the home menu when nobody plays, with an OLED mode | ✅ 14.40 | 🟠 others |
 
 More about each firmware: [YT Music](Youtube%20Music/README.md#firmware), [Screensaver](Screensaver/README.md#requirements)
 

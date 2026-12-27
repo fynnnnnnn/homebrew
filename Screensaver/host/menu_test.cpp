@@ -23,7 +23,8 @@ int main(int argc, char **) {
     check(has(ask("POST /set/sprache/fr"), "\"shown\":\"fr\"") && has(ask("POST /set/sprache/auto"), "\"shown\":\"de\""), "language and back to automatic");
     check(has(ask("POST /set/spiel/nie"), "\"skipped\":true") && s.settings.skip.size() == 1 && has(ask("POST /set/spiel/erlaubt"), "\"skipped\":false") && s.settings.skip.empty(), "never in this game, and back");
     ask("POST /preview"); check(s.preview, "preview");
-    s.preview = false; s.title = ""; ask("POST /preview"); check(!s.preview && has(ask("POST /set/spiel/nie"), "400"), "neither without a game");
+    s.preview = false; s.title = ""; ask("POST /preview"); check(s.preview && has(ask("POST /set/spiel/nie"), "400"), "a preview without a game, but no exception for it");
+    check(has(ask("POST /set/home/nein"), "\"home\":false") && has(ask("POST /set/home/ja"), "\"home\":true") && has(ask("POST /set/stumm/ja"), "\"quiet\":true"), "home menu and sound");
     check(has(ask("POST /tile/add", ""), "403") && s.tile == NoTile, "no tile for other web sites");
     check(has(ask("POST /tile/add"), "\"tile\":2") && s.tile_wish == 1 && has(ask("POST /tile/remove"), "\"tile\":2") && s.tile_wish == 1, "add the tile, one change at a time");
     s.tile = HasTile; s.tile_wish = 0; ask("POST /tile/add"); check(!s.tile_wish && has(ask("POST /tile/remove"), "\"tile\":2") && s.tile_wish == 2, "remove it again");

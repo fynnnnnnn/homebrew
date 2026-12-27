@@ -49,7 +49,8 @@ playlists or addresses, but have a look at a log file before you post it.
   Changes need a header only its own page sends, and requests under a foreign host name are refused.
 - To notice that nobody is playing, a helper inside `SceShellUI` reads the controllers of the signed-in users. It only counts
   that something was pressed, not what, and stores and sends none of it.
-- It has no connection to the Internet. The settings and a log are in `/data/screensaver`. The log names the title ids of
+- It has no connection to the Internet. If muting is switched on, it asks YT Music on the same console whether music is playing,
+  and nothing else. The settings and a log are in `/data/screensaver`. The log names the title ids of
   the games that were open, so have a look at it before you post it.
 - Payload and helper talk over `127.0.0.1` without a password. Other payloads on the console could show or hide the
   screensaver, but they have full rights anyway.

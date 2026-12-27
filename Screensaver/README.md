@@ -1,6 +1,6 @@
 # Screensaver for PS5
 
-Covers a running game with a moving picture or a clock when nobody has touched a controller for a while. Any input takes it
+Covers a running game or the home menu with a moving picture or a clock when nobody has touched a controller for a while. Any input takes it
 away at once. Drawn in 4K, with a settings menu and an OLED mode. No kstuff, no ShadowMount.
 
 ![Starry sky, snowfall, northern lights, fireflies, rain and embers](img/themes.jpg)
@@ -11,7 +11,8 @@ part of the screen.
 ## Features
 
 - Seven themes: starry sky, snowfall, northern lights, fireflies, rain, embers and a plain clock, or a different one each time
-- Starts after 1 to 60 minutes without input, also over a running game. The game and its sound carry on underneath
+- Starts after 1 to 60 minutes without input, over a running game and in the home menu. The game carries on underneath
+- Can mute the PS5 meanwhile, off by default. The sound is back with the first input
 - Menu next to the game, as a card in the Control Center, with a preview
 - OLED mode: at most half brightness, the clock moves every 20 seconds, completely black after 20 minutes
 - Clock with 24 or 12 hours or none, brightness, exceptions for single games, off by default in video apps
@@ -23,7 +24,7 @@ A jailbroken PS5 with an ELF loader (port 9021) or [Payload Manager](https://git
 
 | Firmware | Status |
 |---|---|
-| **14.40** | ✅ Tested over two games: all themes, menu, home screen icon, about 60 pictures per second |
+| **14.40** | ✅ Tested over two games and in the home menu: all themes, muting, menu, home screen icon, about 60 pictures per second |
 | Others | 🟠 Untested. It looks up what it needs and stops with a message if something is missing |
 
 It draws with a small helper inside `SceShellUI`, the console's own interface. **Save your game before the first start.** The
@@ -55,6 +56,8 @@ after a few seconds. The names in the file are German.
 | Theme | `thema`: `sterne`, `schnee`, `polarlicht`, `gluehwuermchen`, `regen`, `glut`, `uhr` or `wechselnd` (a different one each time) | `sterne` |
 | Starts after | `minuten`, 0 = off | `10` |
 | OLED mode | `oled`: `ja` (yes) or `nein` (no) | `nein` |
+| Mute the PS5 meanwhile | `stumm`: `ja` or `nein` | `nein` |
+| Also in the home menu | `home`: `ja` or `nein` | `ja` |
 | Also in video apps | `videos`: `ja` or `nein` | `nein` |
 | Never in the current game | `nicht_bei`: title ids, separated by commas | empty |
 | Brightness | `helligkeit`, 5 to 100 | `100` |
@@ -65,8 +68,13 @@ From a PC, `tools\minuten.ps1 <PS5-IP> 15` sets the time.
 
 ## Good to know
 
-- It only starts while a game or an app is open, not on the home screen.
-- The button that wakes it up also reaches the game.
+- "Home menu" also means other parts of the system, such as the settings or the store.
+- The button that wakes it up also reaches the game or the home menu. There, Cross would open the selected tile, so better move a
+  stick a little.
+- Muting switches off all sound of the console, because no way is known to mute only the game. If
+  [YT Music](../Youtube%20Music/README.md) is playing, the sound therefore stays on, the game's too.
+- If the screensaver ever ends while the sound is off, the helper switches it on again after five seconds. If that fails as
+  well, start the screensaver again or restart the console.
 - Long cutscenes without input count as a break. Use *Never in the current game* if that annoys you.
 - The background is real black. Northern lights, fireflies and embers have a faint glow at the bottom, so starry sky, snowfall
   and the clock are the kindest to an OLED screen.
@@ -98,7 +106,7 @@ Python with NumPy and Pillow, which draw the images.
 $m = "..\Youtube Music\tools\msys.ps1"
 powershell -ExecutionPolicy Bypass -File $m tools/build.sh         # build/screensaver.elf
 powershell -ExecutionPolicy Bypass -File $m tools/build.sh tools   # the small helpers for the PC scripts
-powershell -ExecutionPolicy Bypass -File $m tools/build.sh soak    # test on the console: every theme, then ten quick rounds
+powershell -ExecutionPolicy Bypass -File $m tools/build.sh soak    # test on the console: every theme, then ten quick rounds, over a game or in the home menu
 powershell -ExecutionPolicy Bypass -File $m host/test.sh           # tests on the PC
 powershell -ExecutionPolicy Bypass -File $m host/serve.sh          # the menu on the PC: http://127.0.0.1:9320/
 ```

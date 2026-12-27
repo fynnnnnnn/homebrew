@@ -48,7 +48,8 @@ small{color:#a8b0bf;font-size:14px;display:block}
 <h2 data-t="when"></h2><div id="minutes" class="row"></div>
 <div class="cols">
 <section><h2 data-t="oled"></h2><button id="oled" class="wide"><span data-t="oled_"></span><i></i></button></section>
-<section><h2 data-t="where"></h2><button id="videos" class="wide"><span data-t="videos"></span><i></i></button><button id="never" class="wide"><span><b></b><small></small></span><i></i></button></section>
+<section><h2 data-t="sound"></h2><button id="quiet" class="wide"><span><b data-t="quiet"></b><small data-t="quiet_"></small></span><i></i></button></section>
+<section><h2 data-t="where"></h2><button id="home" class="wide"><span data-t="home"></span><i></i></button><button id="videos" class="wide"><span data-t="videos"></span><i></i></button><button id="never" class="wide"><span><b></b><small></small></span><i></i></button></section>
 <section><h2 data-t="bright"></h2><div id="bright" class="row"></div></section>
 <section><h2 data-t="clock"></h2><div id="clock" class="row"></div></section>
 </div>
@@ -90,7 +91,7 @@ function show(){
   choices("bright","helligkeit",[25,50,75,100].map(v=>[v,v+" %"]),S.brightness);
   choices("clock","uhr",[[24,T.h24],[12,T.h12],["nein",T.none]],S.clock||"nein");
   choices("lang","sprache",[["auto",T.auto],...Object.keys(LANGS).map(c=>[c,LANGS[c].name])],S.language||"auto");
-  toggle("oled",S.oled,"oled","ja","nein");toggle("videos",S.videos,"videos","ja","nein");
+  toggle("oled",S.oled,"oled","ja","nein");toggle("videos",S.videos,"videos","ja","nein");toggle("home",S.home,"home","ja","nein");toggle("quiet",S.quiet,"stumm","ja","nein");
   toggle("never",S.skipped,"spiel","nie","erlaubt");$("never").disabled=!S.title;
   const tile=$("tile");toggle("tile",S.tile===1);tile.disabled=S.tile===2;tile.querySelector("span").textContent=S.tile===2?T.wait:S.tile===3?T.failed:T.tile_;
   tile.onclick=async()=>{try{S=await ask(S.tile===1?"/tile/remove":"/tile/add",true);show()}catch(e){note(T.lost,true)}};
@@ -103,7 +104,7 @@ async function ask(path,post){
 }
 let busy=Promise.resolve();
 function set(key,value){busy=busy.then(async()=>{try{S=await ask("/set/"+key+"/"+value,true);show();note("")}catch(e){note(/^\d/.test(e.message)?T.failed:T.lost,true)}})}
-$("play").onclick=async()=>{try{S=await ask("/preview",true);show();note(S.title?T.preview_:T.needgame)}catch(e){note(T.lost,true)}};
+$("play").onclick=async()=>{try{S=await ask("/preview",true);show();note(T.preview_)}catch(e){note(T.lost,true)}};
 async function load(){try{const had=!S;S=await ask("/state");show();if($("note").className==="bad")note("");if(had)$("play").focus()}catch(e){show2();note(T.lost,true)}}
 function show2(){if(!S){T=LANGS[(navigator.language||"").slice(0,2)]||LANGS.en;document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t])}}
 load();setInterval(load,4000);

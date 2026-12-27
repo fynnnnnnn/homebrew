@@ -9,7 +9,8 @@
 // The way to the widgets is the one of ps5-dualsense-overlay / Common FPS (porhe911, khalifa007, erickdavestech; GPL-3.0).
 // Every managed call goes through mono_runtime_invoke, which hands exceptions back instead of ending the interface.
 //
-// The helper takes the black screen away by itself: at any input, and if the payload no longer asks.
+// The helper takes the black screen away by itself: at any input, and if the payload no longer asks. The same goes for the
+// sound: it is only off while the black screen is there.
 #include "helper.h"
 #include "pad.h"
 #include "scene.h"
@@ -26,7 +27,7 @@
 #endif
 
 using namespace helper;
-__attribute__((used)) volatile Functions helper_functions = {HELPER_MARK, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+__attribute__((used)) volatile Functions helper_functions = {HELPER_MARK, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
 static Functions f; // a plain copy
 static void *domain, *items[ItemCount];
 static Answer answer;
@@ -81,7 +82,7 @@ static void look() {
             }
         }
         items[i] = found;
-        if (!found) answer.missing |= 1ull << i;
+        if (!found && i < NeededItems) answer.missing |= 1ull << i;
     }
     if (answer.missing) return;
     step = Picture; // the interface cannot read /data; ps5-dualsense-overlay found /Temp to work
@@ -113,8 +114,15 @@ static bool pictures_there(scene::Theme theme) { // the payload has put them int
     }
     return pictures[theme] = true;
 }
+static void look_front() { // what is in front?
+    if (!answer.looked || !items[FocusLayer]) return;
+    void *exception = nullptr, *boxed = f.mono_runtime_invoke(items[FocusLayer], nullptr, nullptr, &exception);
+    if (boxed && !exception) answer.front = *(std::uint32_t *)f.mono_object_unbox(boxed);
+}
+// Over a game, its own layer is enough. The home menu has layers of its own, and this one is above them all
+static const char *layer() { return at_home(answer.front) ? "SystemOverlay" : "Game"; }
 static void survey() { // only reads; the payload looks from outside where in the table the function is
-    void *exception = nullptr, *path = f.mono_string_new(domain, "Game");
+    void *exception = nullptr, *path = f.mono_string_new(domain, layer());
     void *scene = f.mono_runtime_invoke(items[FindScene], nullptr, &path, &exception);
     if (exception || !scene) return;
     void *method = nullptr; // Mono looks only in the class itself, not in the ones above it
@@ -205,7 +213,7 @@ static void take_away() {
 static bool draw() {
     broken = false;
     step = FindGame;
-    void *game = call(FindScene, nullptr, text("Game"));
+    void *game = call(FindScene, nullptr, text(layer()));
     if (!game || !keep(scene_handle, game)) return false;
     step = Root;
     void *root = call(GetRoot, game);
@@ -219,7 +227,7 @@ static bool draw() {
     answer.width = size[0];
     answer.height = size[1];
     began = moved = now_ms();
-    answer.boxes = answer.steps = answer.step_us = answer.step_max_us = answer.make_us = 0;
+    answer.boxes = answer.steps = answer.step_us = answer.step_max_us = answer.make_us = answer.draw_count = 0;
     step = MakeBox;
     void *box = image_box("black", 0, 0, size[0], size[1]);
     if (!box || !keep(box_handle, box) || broken) return false;
@@ -306,6 +314,10 @@ static void move() { // once for each picture on the screen
         if (second_now() / 60 != shown_minute) set_text(label);
         if (at >= period) place_clock(label);
     }
+    if (items[DrawCount] && answer.steps % 64 == 63) {
+        void *boxed = call(DrawCount, kept(scene_handle));
+        if (boxed) answer.draw_count = *(std::uint32_t *)f.mono_object_unbox(boxed);
+    }
     const std::uint32_t took = std::uint32_t(now_us() - t);
     answer.steps++;
     answer.step_us += took;
@@ -343,6 +355,14 @@ static void take_away_soon() {
     std::uint32_t not_begun = Wanted;
     state.compare_exchange_strong(not_begun, Idle);
     stop = 1;
+}
+
+// ---- the sound ---- all of the console at once: the way to mute one program alone is not known
+static void mute(bool on) {
+    if (!f.sceAudioOutSetAllMute) return;
+    if (on) answer.muted = 1; // even if it reports an error: then it is switched on again later in any case
+    answer.mute_result = std::uint32_t(f.sceAudioOutSetAllMute(on));
+    if (!on && !answer.mute_result) answer.muted = 0;
 }
 
 // ---- controllers: everybody who is signed in ----
@@ -386,7 +406,7 @@ static bool read_pads() { // true: somebody did something
 
 extern "C" __attribute__((visibility("default"))) void *elf_main(void *) {
     memcpy(&f, (const void *)&helper_functions, sizeof f);
-    for (unsigned i = 0; i < function_count; i++) if (!((void **)((char *)&f + 16))[i]) sleep_forever();
+    for (unsigned i = 0; i < needed_functions; i++) if (!((void **)((char *)&f + 16))[i]) sleep_forever();
     const int channel = socket(AF_INET, SOCK_DGRAM, 0);
     sockaddr_in a;
     memset(&a, 0, sizeof a);
@@ -396,7 +416,8 @@ extern "C" __attribute__((visibility("default"))) void *elf_main(void *) {
     if (channel < 0 || bind(channel, (sockaddr *)&a, sizeof a)) sleep_forever();
     answer.magic = magic;
     answer.build = HELPER_BUILD;
-    std::uint64_t asked = 0, searched = 0, previous = now_ms(), wanted_at = 0;
+    std::uint64_t asked = 0, searched = 0, previous = now_ms(), wanted_at = 0, fronted = 0, mute_tried = 0;
+    bool quiet = false;
     for (;;) {
         const std::uint64_t t = now_ms();
         const bool slept = t - previous > 3000; // the console was in rest mode
@@ -404,9 +425,12 @@ extern "C" __attribute__((visibility("default"))) void *elf_main(void *) {
         const bool alone = t - asked > 5000;    // the payload is gone
         if (!alone) {
             if (t - searched > 2000) { searched = t; find_pads(); }
+            if (t - fronted > 300 && state != Wanted && state != Drawing) { fronted = t; look_front(); }
             if (read_pads()) { answer.inputs++; take_away_soon(); }
         }
         if (alone || slept) take_away_soon();
+        const bool silence = quiet && state == Shown && !stop;
+        if (silence != bool(answer.muted) && t - mute_tried > 1000 * unsigned(answer.mute_result != 0)) { mute_tried = t; mute(silence); }
         if (state == Wanted && t - wanted_at > 3000) { // nothing calls us
             std::uint32_t not_begun = Wanted;
             if (state.compare_exchange_strong(not_begun, Failed)) answer.failed_step = AddLabel + 100;
@@ -421,6 +445,8 @@ extern "C" __attribute__((visibility("default"))) void *elf_main(void *) {
             const bool mine = m.build == HELPER_BUILD, busy = state == Wanted || state == Drawing || state == Shown;
             if (mine) {
                 asked = now_ms();
+                quiet = m.quiet;
+                if (m.command == Loud) mute(false);
                 const std::uint64_t start = asked - std::uint64_t(m.day_seconds) * 1000;
                 if (start - midnight + 2000 > 4000) midnight = start; // whole seconds only: do not follow the jitter
                 if (m.command == Look && !answer.look_ended) { look(); answer.look_ended = 1; }
