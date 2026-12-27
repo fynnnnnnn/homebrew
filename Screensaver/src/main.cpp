@@ -691,6 +691,10 @@ int main() {
             shared.title = title;
             if (shared.opened) note("menu opened");
             shared.opened = 0;
+#ifdef TRACE
+            for (const std::string &t : shared.trace) note("page: %s", t.c_str());
+            shared.trace.clear();
+#endif
             if (menu_changed) settings = shared.settings;
             if (t < preview_until && settings.theme == scene::Own && shared.own_state == Shared::OwnWorking) { automatic.last_input = t; preview_until = t + 60; } // wait for it
         }

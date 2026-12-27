@@ -20,6 +20,9 @@ struct Shared {
     std::string own_unread;     // a picture in it that cannot be read
     std::string own_remove;     // wanted by the menu: the folder
     int opened = 0;          // how often the page was loaded, for the log
+#ifdef TRACE
+    std::vector<std::string> trace; // what the page has measured, for the log
+#endif
     int spoken() const { const int l = find_language(settings.language); return l < 0 ? language : l; } // with the lock held
 };
 constexpr int kMenuPort = 9320;

@@ -14,7 +14,8 @@ The pictures were drawn on a PC with the same code and images.
 - [Your own themes](#your-own-themes) from a USB stick: a slide show of your pictures, with falling leaves or anything else in front
 - Starts after 1 to 60 minutes without input, over a running game and in the home menu. The game carries on underneath
 - Can mute the PS5 meanwhile, off by default. The sound is back with the first input
-- Menu next to the game, as a card in the Control Center, with a preview
+- Menu next to the game, as a card in the Control Center, for the D-pad or the pointer. The chosen theme fills it, and brightness
+  and clock show at once
 - OLED mode: at most half brightness, the clock moves every 20 seconds, completely black after 20 minutes
 - Clock with 24 or 12 hours or none, brightness, exceptions for single games, off by default in video apps
 - English, German, Spanish, Portuguese, French, Italian, Polish and Turkish, following the console or chosen in the menu
@@ -51,7 +52,10 @@ Open the menu in one of these ways:
 
 ## Settings
 
-Everything is in the menu. It is stored in `/data/screensaver/settings.txt`, which you can also edit; changes there count after
+![The menu, with the theme deep sea](img/menu.jpg)
+
+Everything is in the menu. Left and right go through the themes and change a setting, up and down go to the tabs and from line to
+line. It is stored in `/data/screensaver/settings.txt`, which you can also edit; changes there count after
 a few seconds.
 
 | In the menu | In the file | Default |
@@ -173,6 +177,7 @@ $m = "..\Youtube Music\tools\msys.ps1"
 powershell -ExecutionPolicy Bypass -File $m tools/build.sh         # build/screensaver.elf
 powershell -ExecutionPolicy Bypass -File $m tools/build.sh tools   # the small helpers for the PC scripts
 powershell -ExecutionPolicy Bypass -File $m tools/build.sh soak    # test on the console: every theme, ten quick rounds, then an own theme
+powershell -ExecutionPolicy Bypass -File $m tools/build.sh trace   # test on the console: the menu writes its speed and keys into the log
 powershell -ExecutionPolicy Bypass -File $m host/test.sh           # tests on the PC
 powershell -ExecutionPolicy Bypass -File $m host/serve.sh          # the menu on the PC: http://127.0.0.1:9320/
 ```

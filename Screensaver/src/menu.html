@@ -6,131 +6,254 @@
 <title>Screensaver</title>
 <link rel="icon" href="/icon.png">
 <style>
-/* No blur, shadows or transitions on purpose: the PS5 browser draws them slowly. */
-*{box-sizing:border-box}
-html{color-scheme:dark;background:#0b0d12;color:#fff;font:17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-body{margin:0 auto;max-width:1100px;padding:22px 26px 60px}
-button{font:inherit;color:inherit;background:#1b1f29;border:2px solid #1b1f29;border-radius:10px;padding:11px 17px;cursor:pointer;text-align:left}
-button:hover{border-color:#77839b}
-button:focus{outline:none}
-button:focus-visible{outline:3px solid #fff;outline-offset:2px}
-button.on{border-color:#6ea8ff;background:#20304d}
-button:disabled{color:#737b8c;cursor:default;border-color:#1b1f29}
-header{display:flex;align-items:center;gap:16px;margin-bottom:6px}
-h1{font-size:27px;margin:0;flex:1}
-h2{font-size:18px;margin:28px 0 11px}
-p{color:#a8b0bf;font-size:15px;max-width:760px;margin:11px 0}
-small{color:#a8b0bf;font-size:14px;display:block}
-#play{background:#6ea8ff;border-color:#6ea8ff;color:#06101f;font-weight:600}
-#play:hover{border-color:#fff}
-.row{display:flex;flex-wrap:wrap;gap:10px}
-.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
-.themes button{display:flex;flex-direction:column;padding:0;overflow:hidden}
-.pic{display:grid;place-items:center;width:100%;height:118px;background:#000 center/cover;font-size:34px;color:#9da3ad}
-.themes span:last-child{display:block;padding:9px 13px}
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:0 34px}
-.wide{display:flex;align-items:center;gap:16px;width:100%;margin-bottom:10px}
-.wide span{flex:1}
-.wide b{font-weight:inherit}
-.wide i{flex:none;width:50px;height:28px;border-radius:14px;background:#454d5e;position:relative}
-.wide i:after{content:"";position:absolute;left:4px;top:4px;width:20px;height:20px;border-radius:50%;background:#fff}
-.wide img{border-radius:12px;flex:none}
-.wide.on i{background:#6ea8ff}
-.wide.on i:after{left:26px}
-#note{position:sticky;top:0;z-index:2;background:#2a3142;border-radius:10px;padding:13px 17px;margin:12px 0}
-#note.bad{background:#5a1f28}
-[hidden]{display:none!important}
+/* Everything is in rem and follows the window: 17 px in the PS5 browser (1540 x 700), 15 px in the narrow card next to a game.
+   The PS5 browser is slow: no blur or shadows, and only opacity and transform ever move. */
+*{box-sizing:border-box;min-width:0}
+html{height:100%;background:#000;color:#fff;color-scheme:dark;font:clamp(15px,min(1.25vw,2.5vh),52px)/1.4 SST,system-ui,-apple-system,"Segoe UI Variable Display","Segoe UI",Roboto,sans-serif}
+body{height:100%;margin:0;overflow:hidden;display:grid;grid-template:auto minmax(0,1fr)/100%;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0;text-align:left;cursor:pointer}
+button:focus{outline:none}button:disabled{cursor:default}h1,p{margin:0}[hidden]{display:none!important}
+
+#sky,#sky div,#shade{position:fixed;inset:0}
+#sky{animation:drift 45s ease-in-out infinite alternate}
+@keyframes drift{from{transform:scale(1.01)}to{transform:scale(1.1) translate(-1.4%,1%)}}
+#sky>div{opacity:0;transition:opacity .5s;background:#000 center/cover no-repeat}
+#sky>.now{opacity:1}
+#dim{position:fixed;inset:0;background:#000;opacity:0}
+#shade{background:linear-gradient(rgba(0,0,0,.6),transparent 18%),linear-gradient(to top,rgba(0,0,0,.86),rgba(0,0,0,.58) 22%,rgba(0,0,0,.26) 44%,transparent 62%)}
+.set #shade{background:linear-gradient(rgba(0,0,0,.6),transparent 18%),linear-gradient(to right,rgba(0,0,0,.93),rgba(0,0,0,.84) 38%,rgba(0,0,0,.3) 60%,transparent 76%)}
+.slices i{position:absolute;inset:0;background:#000 center/cover}
+.slices i:nth-child(1){clip-path:polygon(0 0,31% 0,21% 100%,0 100%)}
+.slices i:nth-child(2){clip-path:polygon(31.3% 0,56% 0,46% 100%,21.3% 100%)}
+.slices i:nth-child(3){clip-path:polygon(56.3% 0,81% 0,71% 100%,46.3% 100%)}
+.slices i:nth-child(4){clip-path:polygon(81.3% 0,100% 0,100% 100%,71.3% 100%)}
+.face{display:grid;place-items:center;font-weight:200;letter-spacing:-.03em;line-height:1}
+#sky .face{font-size:13rem;padding-bottom:9rem}
+
+header{position:relative;z-index:1;display:flex;align-items:center;gap:1.5rem;padding:1.7rem 3.6rem 0}
+#tabs{flex:1;display:flex;flex-wrap:wrap;gap:0 2.3rem;font-size:1.15rem}
+#tabs button{padding:.45rem 0;color:rgba(255,255,255,.66)}
+#tabs [aria-selected=true]{color:#fff;font-weight:650}
+#tabs button:hover{color:#fff}
+#tabs button:focus-visible{color:#fff;text-decoration:underline;text-decoration-thickness:.13rem;text-underline-offset:.42rem}
+#time{font-size:1.9rem;font-weight:300;line-height:1;letter-spacing:-.01em}
+
+main{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:flex-end}
+.set #themes{display:none}
+#name{padding:0 3.6rem;font-size:4.3rem;font-weight:700;line-height:1.04;letter-spacing:-.035em;text-indent:-.05em}
+#sub{padding:.55rem 3.6rem 0;font-size:1.1rem;max-width:52rem;color:rgba(255,255,255,.86)}
+#acts{display:flex;gap:.7rem;padding:1.25rem 3.6rem 0}
+#acts button{padding:.62rem 1.7rem;border-radius:3rem;font-weight:600;background:rgba(255,255,255,.16)}
+#acts #play{background:#fff;color:#000}
+#acts button:focus-visible{outline:.16rem solid #fff;outline-offset:.2rem}
+#acts button:disabled{opacity:.4}
+#strip{display:flex;gap:.75rem;overflow-x:auto;padding:1.9rem 3.6rem 2.4rem;scrollbar-width:none}
+#strip::-webkit-scrollbar{display:none}
+.tile{position:relative;flex:none;width:9.6rem;height:5.4rem;border-radius:.4rem;background:#111;transition:transform .15s}
+.tile .pic{position:absolute;inset:0;border-radius:.4rem;overflow:hidden;background:#000 center/cover}
+.tile .pic:after{content:"";position:absolute;inset:0;border:1px solid rgba(255,255,255,.17);border-radius:inherit}.tile .plus:after{border:0;inset:auto;border-radius:0}
+.tile .face{font-size:1.9rem;font-weight:300}
+.tile .word{position:absolute;left:0;right:0;bottom:0;padding:1.3rem .6rem .35rem;font-size:.75rem;line-height:1.2;border-radius:0 0 .4rem .4rem;background:linear-gradient(transparent,rgba(0,0,0,.9));opacity:0}
+.tile:hover .word{opacity:1}
+.tile.on{box-shadow:0 0 0 .16rem #000,0 0 0 .32rem #fff}
+.tile:focus-visible{transform:scale(1.1);z-index:1}
+.tile.mine{margin-left:1.4rem}.tile.mine~.mine{margin-left:0}
+.plus{background:rgba(255,255,255,.14)!important}
+.tile .plus:before,.tile .plus:after{content:"";position:absolute;left:50%;top:50%;width:1.5rem;height:.1rem;margin:-.05rem 0 0 -.75rem;background:#fff}
+.tile .plus:after{transform:rotate(90deg)}
+
+#set{display:none}
+.set #set{display:block;width:43rem;max-width:100%;padding:0 2.6rem 3.4rem;overflow:auto;scrollbar-width:none}
+.set main{justify-content:flex-start;padding-top:5.4rem}
+.row{display:flex;align-items:center;width:100%;min-height:3.9rem;padding:.7rem 1rem;border-radius:.5rem;font-size:1.3rem;line-height:1.2}
+.row .label{flex:1;padding-right:1rem}
+.row:hover{background:rgba(255,255,255,.1)}
+.row:focus-visible{background:#fff;color:#000}
+.row:disabled{opacity:.42;background:none}
+.row .value{flex:none;display:flex;align-items:center;width:14.5rem;font-weight:650}
+.row .value b{flex:1;text-align:center;font-weight:inherit}
+.row .value i{flex:none;width:2.6rem;height:2.6rem;display:grid;place-items:center;opacity:.5}
+.row:hover i,.row:focus-visible i{opacity:1}
+.row .value i:before{content:"";width:.6rem;height:.6rem;border:solid;border-width:0 0 .14rem .14rem;transform:translateX(.13rem) rotate(45deg)}
+.row .value i:last-child:before{transform:translateX(-.13rem) rotate(225deg)}
+.row .value i.end{opacity:.15}
+#desc{padding:1.1rem 1rem 0;min-height:4.4rem;color:rgba(255,255,255,.78)}
+
+#note{position:fixed;z-index:3;left:50%;top:5.4rem;transform:translateX(-50%);max-width:90%;padding:.8rem 1.5rem;border-radius:.5rem;background:#c62f35}
+@media(max-width:900px){
+ header{padding:1.1rem 1.3rem 0}#tabs{gap:0 1.35rem;font-size:1.1rem}#time{font-size:1.5rem}
+ #name{padding:0 1.3rem;font-size:2.9rem}#sub{padding:.5rem 1.3rem 0}#acts{padding:1rem 1.3rem 0}#strip{padding:1.4rem 1.3rem 1.5rem}
+ .set main{padding-top:2rem}.set #set{padding:0 .4rem 1rem;width:100%}.row .value{width:13.5rem}
+ .set #shade{background:rgba(0,0,0,.72)}#sky .face{font-size:8rem}
+}
+@media(max-height:560px){.set main{padding-top:1rem}#name{font-size:2.6rem}#strip{padding-top:1rem;padding-bottom:1rem}}
+@media(prefers-reduced-motion:reduce){#sky{animation:none}#sky>div,.tile{transition:none}}
 </style>
 </head>
 <body>
-<header><img src="/icon.png" alt="" width="44" height="44"><h1 data-t="title"></h1><button id="play" data-t="preview"></button></header>
-<div id="note" role="status" hidden></div>
-<h2 data-t="theme"></h2><div id="themes" class="themes"></div>
-<h2 data-t="own"></h2><div id="own" class="themes"></div><p id="ownhelp" data-t="own_"></p><button id="ownremove" hidden></button>
-<h2 data-t="when"></h2><div id="minutes" class="row"></div>
-<div class="cols">
-<section><h2 data-t="oled"></h2><button id="oled" class="wide"><span data-t="oled_"></span><i></i></button></section>
-<section><h2 data-t="sound"></h2><button id="quiet" class="wide"><span><b data-t="quiet"></b><small data-t="quiet_"></small></span><i></i></button></section>
-<section><h2 data-t="where"></h2><button id="home" class="wide"><span data-t="home"></span><i></i></button><button id="videos" class="wide"><span data-t="videos"></span><i></i></button><button id="never" class="wide"><span><b></b><small></small></span><i></i></button></section>
-<section><h2 data-t="bright"></h2><div id="bright" class="row"></div></section>
-<section><h2 data-t="clock"></h2><div id="clock" class="row"></div></section>
-</div>
-<h2 data-t="tile"></h2><button id="tile" class="wide"><img src="/icon512.png" alt="" width="56" height="56"><span></span><i></i></button>
-<h2 data-t="lang"></h2><div id="lang" class="row"></div>
+<div id="sky"><div></div><div></div></div><div id="dim"></div><div id="shade"></div>
+<header><div id="tabs" role="tablist"></div><div id="time"></div></header>
+<main>
+<div id="themes"><h1 id="name"></h1><p id="sub" role="status"></p><div id="acts"><button id="play" type="button"></button><button id="remove" type="button"></button></div><div id="strip"></div></div>
+<div id="set"><div id="rows"></div><p id="desc"></p></div>
+</main>
+<div id="note" role="alert" hidden></div>
 <script>
 /*LANGS*/
-const THEMES=["stars","snow","aurora","fireflies","rain","embers","deep_sea","planet","fireworks","lanterns","blossoms","code","clock","changing"],$=i=>document.getElementById(i);
-let S=null,T=LANGS.en,hide=0;
-function note(text,bad){const n=$("note");n.textContent=text||"";n.hidden=!text;n.className=bad?"bad":"";clearTimeout(hide);if(text&&!bad)hide=setTimeout(()=>n.hidden=true,9000)}
-function choices(id,key,list,now){ // keeps the buttons that are there, so that the controller does not lose its place
-  const box=$(id);
-  list.forEach(([value,label],i)=>{
-    let b=box.children[i];
-    if(!b){b=document.createElement("button");b.type="button";box.append(b)}
-    b.textContent=label;b.onclick=()=>set(key,value);
-    b.classList.toggle("on",String(value)===String(now));b.setAttribute("aria-pressed",String(value)===String(now));
-  });
-}
-function toggle(id,on,key,a,b){const e=$(id);e.classList.toggle("on",on);e.setAttribute("aria-pressed",on);e.onclick=()=>set(key,on?b:a)}
-function show(){
-  T=LANGS[S.shown]||LANGS.en;document.documentElement.lang=S.shown;document.title=T.title;
-  document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t]);
-  const box=$("themes");
-  THEMES.forEach((name,i)=>{
-    let b=box.children[i];
-    if(!b){
-      b=document.createElement("button");b.type="button";b.append(document.createElement("span"),document.createElement("span"));
-      const p=b.firstChild;p.className="pic";
-      if(name==="clock")p.textContent="21:45";else if(name==="changing")p.textContent="?";else p.style.backgroundImage="url(/theme/"+name+".jpg)";
-      box.append(b)}
-    b.lastChild.textContent=T["t_"+name];
-    if(name==="changing"){const s=document.createElement("small");s.textContent=T.t_changing_;b.lastChild.append(s)}
-    b.onclick=()=>set("theme",name);b.classList.toggle("on",S.theme===name);b.setAttribute("aria-pressed",S.theme===name);
-  });
-  showOwn();
-  const m=[1,2,5,10,15,30,60];if(S.minutes&&!m.includes(S.minutes)){m.push(S.minutes);m.sort((a,b)=>a-b)}
-  $("minutes").replaceChildren(...[...$("minutes").children].slice(0,m.length+1));
-  choices("minutes","minutes",[...m.map(v=>[v,v+" "+T.min]),[0,T.off]],S.minutes);
-  choices("bright","brightness",[25,50,75,100].map(v=>[v,v+" %"]),S.brightness);
-  choices("clock","clock",[[24,T.h24],[12,T.h12],["no",T.none]],S.clock||"no");
-  choices("lang","language",[["auto",T.auto],...Object.keys(LANGS).map(c=>[c,LANGS[c].name])],S.language||"auto");
-  toggle("oled",S.oled,"oled","yes","no");toggle("videos",S.videos,"videos","yes","no");toggle("home",S.home,"home","yes","no");toggle("quiet",S.quiet,"mute","yes","no");
-  toggle("never",S.skipped,"game","never","allowed");$("never").disabled=!S.title;
-  const tile=$("tile");toggle("tile",S.tile===1);tile.disabled=S.tile===2;tile.querySelector("span").textContent=S.tile===2?T.wait:S.tile===3?T.failed:T.tile_;
-  tile.onclick=async()=>{try{S=await ask(S.tile===1?"/tile/remove":"/tile/add",true);show()}catch(e){note(T.lost,true)}};
-  $("never").querySelector("b").textContent=T.never;$("never").querySelector("small").textContent=S.title||T.nogame;
-}
-let sure="";
-function showOwn(){ // names come from the user's files: only ever as text
-  const box=$("own"),list=S.own||[];
-  while(box.children.length>list.length)box.lastChild.remove();
-  list.forEach((o,i)=>{
-    let b=box.children[i];
-    if(!b){b=document.createElement("button");b.type="button";b.append(document.createElement("span"),document.createElement("span"));b.firstChild.className="pic";box.append(b)}
-    const on=S.theme==="own/"+o.key,pic='url("/own/'+o.key+".jpg?"+o.version+'")';
-    if(b.dataset.pic!==pic){b.dataset.pic=pic;b.firstChild.style.backgroundImage=pic}
-    b.lastChild.textContent=o.name;
-    const text=on&&S.own_state===1?T.own_wait:on&&S.own_state===2?T.own_none:o.line?T.own_line.replace("#",o.line):o.unread?T.own_unread.replace("#",o.unread):"";
-    if(text){const s=document.createElement("small");s.textContent=text;b.lastChild.append(s)}
-    b.onclick=()=>post("/own/"+o.key);b.classList.toggle("on",on);b.setAttribute("aria-pressed",on);
-  });
-  const mine=list.find(o=>S.theme==="own/"+o.key),e=$("ownremove");
-  e.hidden=!mine;$("play").disabled=!!mine&&S.own_state===1;
-  if(!mine||sure!==mine.key)sure="";
-  if(mine){e.textContent=sure?T.own_sure:T.own_remove.replace("#",mine.name);e.onclick=()=>{if(sure){sure="";post("/own/"+mine.key+"/remove")}else{sure=mine.key;showOwn()}}}
-}
-function post(path){busy=busy.then(async()=>{try{S=await ask(path,true);show();note("")}catch(e){note(/^\d/.test(e.message)?T.failed:T.lost,true)}})}
+const THEMES=["stars","snow","aurora","fireflies","rain","embers","deep_sea","planet","fireworks","lanterns","blossoms","code","clock","changing"],TABS=["theme","tab_start","tab_picture","tab_more"],SLICES=["aurora","lanterns","deep_sea","embers"];
+const $=i=>document.getElementById(i),make=(tag,cls)=>{const e=document.createElement(tag);e.className=cls||"";if(tag==="button")e.type="button";return e};
+let S=null,T=LANGS.en,tab="theme",adding=false,sure=false,told=0,sent=0,busy=Promise.resolve(),later=0;
+
+/* ---- talking to the payload ---- */
 async function ask(path,post){
   const r=await fetch(path,post?{method:"POST",headers:{"X-Screensaver":"1"}}:{cache:"no-store"});
   if(!r.ok)throw new Error(r.status);
   return r.json();
 }
-let busy=Promise.resolve();
-function set(key,value){post("/set/"+key+"/"+value)}
-$("play").onclick=async()=>{try{S=await ask("/preview",true);show();note(T.preview_)}catch(e){note(T.lost,true)}};
-async function load(){try{const had=!S;S=await ask("/state");show();if($("note").className==="bad")note("");if(had)$("play").focus()}catch(e){show2();note(T.lost,true)}}
-function show2(){if(!S){T=LANGS[(navigator.language||"").slice(0,2)]||LANGS.en;document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t])}}
-load();setInterval(load,4000);setInterval(()=>{if(S&&S.own_state===1)load()},1000);
+function note(text){$("note").textContent=text||"";$("note").hidden=!text}
+function post(path){ // the page has already changed; the answer only counts once nothing newer is on its way
+  sent++;
+  busy=busy.then(async()=>{let s=null;try{s=await ask(path,true);note("")}catch(e){note(/^\d/.test(e.message)?T.failed:T.lost);try{s=await ask("/state")}catch(x){}}
+    if(!--sent&&s){S=s;show()}});
+}
+async function load(){if(sent||later)return;try{const s=await ask("/state");if(sent||later)return;const first=!S;S=s;show();note("");if(first)current().focus({preventScroll:true})}catch(e){if(!S){T=LANGS[(navigator.language||"").slice(0,2)]||LANGS.en;tabs()}note(T.lost)}}
+
+/* ---- pictures ---- */
+const ownOf=t=>t.startsWith("own/")&&(S.own||[]).find(o=>"own/"+o.key===t);
+function address(t,big){const o=ownOf(t);return o?"/own/"+o.key+".jpg?"+o.version:"/"+(big?"big":"theme")+"/"+t+".jpg?2"}
+function clock(){const d=new Date(),h=d.getHours(),m=String(d.getMinutes()).padStart(2,"0");return S.clock===12?(h%12||12)+":"+m:String(h).padStart(2,"0")+":"+m}
+function paint(e,t,big){ // also the two themes that have no picture
+  e.replaceChildren();e.style.backgroundImage="";e.classList.toggle("slices",t==="changing");e.classList.toggle("face",t==="clock");
+  if(t==="clock")e.textContent=clock();
+  else if(t==="changing")for(const x of SLICES){const i=make("i");i.style.backgroundImage=`url("${address(x,big)}")`;e.append(i)}
+  else e.style.backgroundImage=`url("${address(t,big)}")`;
+}
+let shown="";
+function sky(t){
+  const key=t+(ownOf(t)?ownOf(t).version:"");
+  if(key===shown)return;
+  shown=key;
+  const swap=()=>{if(shown!==key)return;const [a,b]=$("sky").children,next=a.classList.contains("now")?b:a,old=next===a?b:a;paint(next,t,true);next.classList.add("now");old.classList.remove("now");setTimeout(ahead,150)};
+  if(t==="clock"||t==="changing")return swap();
+  const i=new Image();i.onload=swap;i.onerror=()=>{if(shown===key)shown=""};i.src=address(t,true);
+}
+const kept={};
+function ahead(){const l=all(),i=l.indexOf(S.theme);for(const t of [l[i+1],l[i-1]])if(t&&(ownOf(t)||THEMES.indexOf(t)>=0&&t!=="clock"&&t!=="changing")){const a=address(t,true);if(!kept[a])(kept[a]=new Image()).src=a}} // the neighbours, before they are wanted
+function tick(){if(!S)return;const t=clock();$("time").textContent=S.clock&&S.theme!=="clock"?t:"";for(const e of document.querySelectorAll(".face"))if(e.textContent!==t)e.textContent=t}
+
+/* ---- themes ---- */
+const all=()=>[...THEMES,...(S.own||[]).map(o=>"own/"+o.key),"add"];
+const current=()=>[...$("strip").children].find(b=>b.dataset.t===(adding?"add":S.theme))||$("strip").firstChild;
+const nameOf=t=>t==="add"?T.own:ownOf(t)?ownOf(t).name:T["t_"+t]||"";
+let made="";
+function strip(){ // built again only if there are other themes, so that the controller does not lose its place
+  const box=$("strip"),want=all().map(t=>t+(ownOf(t)?ownOf(t).version:"")).join();
+  if(want!==made){
+    const had=box.contains(document.activeElement);made=want;
+    box.replaceChildren(...all().map(t=>{
+      const b=make("button","tile"+(t==="add"||ownOf(t)?" mine":"")),p=make("span","pic");b.dataset.t=t;b.append(p,make("span","word"));
+      if(t==="add")p.classList.add("plus");else paint(p,t,false);
+      b.onclick=()=>pick(t);return b}));
+    if(had)current().focus();else reveal(current());
+  }
+  for(const b of box.children){const on=b.dataset.t===(adding?"add":S.theme);b.classList.toggle("on",on);b.setAttribute("aria-pressed",on);b.lastChild.textContent=nameOf(b.dataset.t);b.setAttribute("aria-label",nameOf(b.dataset.t))}
+}
+function reveal(b){const s=$("strip");s.scrollLeft=b.offsetLeft-(s.clientWidth-b.offsetWidth)/2}
+function pick(t,wait){ // wait: the controller is only passing by, perhaps
+  clearTimeout(later);later=0;adding=t==="add";sure=false;told=0;
+  if(!adding&&t!==S.theme){
+    S.theme=t;S.own_state=ownOf(t)?1:0;
+    const go=()=>{later=0;post(ownOf(t)?"/"+t:"/set/theme/"+t)};
+    if(wait)later=setTimeout(go,450);else go();
+  }
+  show();
+}
+function about(){
+  if(adding)return T.own_;
+  if(told>Date.now())return T.preview_;
+  const o=ownOf(S.theme);
+  if(o&&S.own_state===1)return T.own_wait;
+  if(o&&S.own_state===2)return T.own_none;
+  const when=S.minutes?T.when+" "+S.minutes+" "+T.min:T.not;
+  if(o&&o.line)return T.own_line.replace("#",o.line);
+  if(o&&o.unread)return T.own_unread.replace("#",o.unread);
+  return S.theme==="changing"?T.t_changing_+". "+when:when;
+}
+
+/* ---- settings: one line each, left and right change it ---- */
+const YES=()=>[["no",T.off],["yes",T.on]];
+function lines(){
+  const yes=v=>v?"yes":"no",m=[1,2,5,10,15,30,60];
+  if(S.minutes&&!m.includes(S.minutes)){m.push(S.minutes);m.sort((a,b)=>a-b)}
+  const b=[25,50,75,100];if(!b.includes(S.brightness)){b.push(S.brightness);b.sort((x,y)=>x-y)}
+  return {
+    tab_start:[
+      {id:"minutes",label:T.when,list:[[0,T.off],...m.map(v=>[v,v+" "+T.min])],now:S.minutes,set:v=>S.minutes=v},
+      {id:"home",label:T.home,list:YES(),now:yes(S.home),set:v=>S.home=v==="yes"},
+      {id:"videos",label:T.videos,list:YES(),now:yes(S.videos),set:v=>S.videos=v==="yes"},
+      {id:"game",label:T.never,desc:S.title,list:S.title?[["allowed",T.off],["never",T.on]]:[["allowed",T.nogame]],now:S.title&&S.skipped?"never":"allowed",set:v=>S.skipped=v==="never",off:!S.title}],
+    tab_picture:[
+      {id:"brightness",label:T.bright,list:b.map(v=>[v,v+" %"]),now:S.brightness,set:v=>S.brightness=v},
+      {id:"clock",label:T.clock,list:[["no",T.none],["12",T.h12],["24",T.h24]],now:String(S.clock||"no"),set:v=>S.clock=+v||0},
+      {id:"oled",label:T.oled,desc:T.oled_,list:YES(),now:yes(S.oled),set:v=>S.oled=v==="yes"},
+      {id:"mute",label:T.quiet,desc:T.quiet_,list:YES(),now:yes(S.quiet),set:v=>S.quiet=v==="yes"}],
+    tab_more:[
+      {id:"tile",label:T.tile,desc:S.tile===2?T.wait:S.tile===3?T.failed:T.tile_,list:S.tile===2?[["no","…"]]:YES(),now:S.tile===1?"yes":"no",set:v=>S.tile=2,off:S.tile===2,path:v=>v==="yes"?"/tile/add":"/tile/remove"},
+      {id:"language",label:T.lang,list:[["auto",T.auto],...Object.keys(LANGS).map(c=>[c,LANGS[c].name])],now:S.language||"auto",set:v=>{S.language=v==="auto"?"":v;if(LANGS[v])S.shown=v}}]
+  }[tab]||[];
+}
+function step(id,by,round){
+  const r=lines().find(x=>x.id===id);if(!r||r.off)return;
+  let i=r.list.findIndex(x=>x[0]===r.now)+by;
+  if(round)i=(i+r.list.length)%r.list.length;
+  if(!r.list[i]||r.list[i][0]===r.now)return;
+  const v=r.list[i][0];r.set(v);show();post(r.path?r.path(v):"/set/"+id+"/"+v);
+}
+function rows(){
+  const box=$("rows"),list=lines();
+  if([...box.children].map(b=>b.dataset.id).join()!==list.map(r=>r.id).join())box.replaceChildren(...list.map(r=>{
+    const b=make("button","row"),v=make("span","value");b.dataset.id=r.id;v.append(make("i","less"),make("b"),make("i","more"));b.append(make("span","label"),v);
+    b.onclick=e=>e.target.closest(".less")?step(r.id,-1):e.target.closest(".more")?step(r.id,1):step(r.id,1,true);
+    b.onfocus=b.onmouseenter=describe;return b}));
+  list.forEach((r,k)=>{
+    const b=box.children[k],i=r.list.findIndex(x=>x[0]===r.now),v=b.lastChild;
+    b.firstChild.textContent=r.label;v.children[1].textContent=(r.list[i]||["",""])[1];b.disabled=!!r.off;
+    v.firstChild.classList.toggle("end",i<=0);v.lastChild.classList.toggle("end",i>=r.list.length-1)});
+}
+let about_="";
+function describe(e){if(e)about_=e.currentTarget.dataset.id;const r=S&&lines().find(x=>x.id===about_);$("desc").textContent=r&&r.desc||""}
+
+/* ---- all of it ---- */
+function tabs(){
+  if(!$("tabs").children.length)$("tabs").append(...TABS.map(id=>{const b=make("button");b.dataset.id=id;b.setAttribute("role","tab");b.onclick=()=>open(id);return b}));
+  for(const b of $("tabs").children){b.textContent=T[b.dataset.id];b.setAttribute("aria-selected",b.dataset.id===tab)}
+}
+function open(id){tab=id;adding=sure=false;about_="";if(S){show();if(id==="theme")reveal(current())}}
+function show(){
+  T=LANGS[S.shown]||LANGS.en;document.documentElement.lang=S.shown;document.title=T.title;
+  document.body.className=tab==="theme"?"":"set";tabs();strip();rows();describe();sky(S.theme);tick();
+  $("dim").style.opacity=tab==="tab_picture"?1-S.brightness/100*(S.oled?.5:1):adding?.6:0; // as it will be; adding: a longer text
+  $("name").textContent=nameOf(adding?"add":S.theme);$("sub").textContent=about();
+  $("acts").style.visibility=adding?"hidden":"";
+  $("play").textContent=T.preview;$("play").disabled=!!ownOf(S.theme)&&S.own_state>0;
+  $("remove").hidden=!ownOf(S.theme);$("remove").textContent=sure?T.own_sure:T.own_remove;
+}
+$("play").onclick=()=>{if(later){clearTimeout(later);later=0;post(ownOf(S.theme)?"/"+S.theme:"/set/theme/"+S.theme)}told=Date.now()+9000;post("/preview");show();setTimeout(show,9100)};
+$("remove").onclick=()=>{const o=ownOf(S.theme);if(!sure){sure=true;return show()}sure=false;S.own=S.own.filter(x=>x!==o);S.theme="stars";post("/own/"+o.key+"/remove");show();current().focus({preventScroll:true});reveal(current())};
+$("remove").onblur=()=>{if(sure){sure=false;show()}};
+$("strip").addEventListener("wheel",e=>{if(e.deltaY){$("strip").scrollLeft+=e.deltaY;e.preventDefault()}},{passive:false});
+addEventListener("keydown",e=>{ // the D-pad
+  const way={ArrowUp:"up",ArrowDown:"down",ArrowLeft:-1,ArrowRight:1}[e.key],a=document.activeElement;if(!way||!S)return;
+  e.preventDefault();
+  const box=a.parentElement&&a.parentElement.id,side=typeof way==="number",list=a.parentElement?[...a.parentElement.children].filter(b=>!b.disabled&&!b.hidden):[],next=list[list.indexOf(a)+(side?way:way==="up"?-1:1)];
+  const go=b=>{if(b)b.focus({preventScroll:true})},top=()=>go([...$("tabs").children].find(b=>b.dataset.id===tab)),firstRow=()=>go([...$("rows").children].find(b=>!b.disabled)),play=()=>$("play").disabled||adding?null:$("play");
+  if(box==="tabs"){if(side){if(next){go(next);next.click()}}else if(way==="down")tab==="theme"?go(play()||current()):firstRow()}
+  else if(box==="acts"){if(side)go(next);else way==="up"?top():go(current())}
+  else if(box==="strip"){if(side){if(next){go(next);reveal(next);pick(next.dataset.t,true)}}else if(way==="up")play()?go(play()):top()}
+  else if(box==="rows"){if(side)step(a.dataset.id,way);else if(next){go(next);next.scrollIntoView({block:"nearest"})}else if(way==="up")top()}
+  else tab==="theme"?go(current()):firstRow();
+});
+load();setInterval(load,4000);setInterval(()=>{tick();if(S&&S.own_state===1)load()},1000);
 </script>
 </body>
 </html>

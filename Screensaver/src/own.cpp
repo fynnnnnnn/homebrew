@@ -381,7 +381,7 @@ bool own_build(const std::string &folder, std::uint32_t id, const OwnWrite &writ
     return write(own_file_name(id), std::string((const char *)&t, sizeof t));
 }
 std::string own_thumb(const std::string &folder) {
-    constexpr int W = 416, H = 234;
+    constexpr int W = 1280, H = 720; // also fills the menu
     Pixels p;
     for (const char *name : {"/preview.jpg", "/preview.png"}) if (!p.p) p = photo(folder + name);
     const OwnPlan plan = own_plan(folder);
@@ -396,8 +396,8 @@ std::string own_thumb(const std::string &folder) {
         const Pixels q = plan.images[i].empty() ? Pixels() : sprite(folder, plan.images[i]);
         if (!q.p) continue;
         for (int k = 0; k < 9; k++) {
-            const int size = 20 + k * 13 % 46, w = q.w >= q.h ? size : std::max(1, size * q.w / q.h), h = q.w >= q.h ? std::max(1, size * q.h / q.w) : size;
-            const int x0 = 12 + int(own_hash(std::to_string(k * 7 + int(i))) % unsigned(W - w - 24)), y0 = 8 + int(own_hash(std::to_string(k * 31 + int(i) + 99)) % unsigned(H - h - 16));
+            const int size = 62 + k * 40 % 141, w = q.w >= q.h ? size : std::max(1, size * q.w / q.h), h = q.w >= q.h ? std::max(1, size * q.h / q.w) : size;
+            const int x0 = 37 + int(own_hash(std::to_string(k * 7 + int(i))) % unsigned(W - w - 74)), y0 = 25 + int(own_hash(std::to_string(k * 31 + int(i) + 99)) % unsigned(H - h - 50));
             const auto s = resize(q, 0, 0, float(q.w), float(q.h), w, h);
             for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int m = 0; m < 3; m++) {
                 const unsigned char *c = &s[(size_t(y) * w + x) * 4];

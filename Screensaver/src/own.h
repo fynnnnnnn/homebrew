@@ -34,6 +34,6 @@ using OwnWrite = std::function<bool(const std::string &, const std::string &)>;
 bool own_build(const std::string &folder, std::uint32_t id, const OwnWrite &write, std::string &unread);
 std::string own_image_name(std::uint32_t id, int image);         // image: from scene::kOwnFirst on
 std::string own_file_name(std::uint32_t id);
-std::string own_thumb(const std::string &folder);                // JPEG, 416 x 234
+std::string own_thumb(const std::string &folder);                // JPEG, 1280 x 720
 int own_import(const std::string &stick, const std::string &root); // how many themes were new or have changed
 bool own_remove(const std::string &root, const std::string &folder);

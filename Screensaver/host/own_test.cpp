@@ -62,7 +62,7 @@ int main(int, char **a) {
     const Image tall = open(out + "/" + own_image_name(9, scene::kOwnFirst)), dot = open(out + "/" + own_image_name(9, scene::kOwnFirst + scene::kOwnPictures));
     check(m.pictures == 1 && tall.w == 1620 && tall.h == 2160 && m.place[0][0] > 0.42f && m.place[0][0] < 0.43f && m.place[0][1] == 1, "fit = whole: all of the picture, black beside it");
     check(m.layers == 2 && m.layer[0].versions == 3 && dot.w == 52 && dot.at(0.5f, 0.5f)[3] > 200 && dot.at(0, 0)[3] == 0 && open(out + "/" + own_image_name(9, scene::kOwnFirst + scene::kOwnPictures + 3)).p, "particles in several sizes, still transparent, ours too");
-    for (const char *folder : {"/Mine", "/Pictures"}) { const std::string j = own_thumb(root + folder); int w = 0, h = 0, n = 0; check(stbi_info_from_memory((const stbi_uc *)j.data(), int(j.size()), &w, &h, &n) && w == 416 && h == 234, "small picture for the menu"); }
+    for (const char *folder : {"/Mine", "/Pictures"}) { const std::string j = own_thumb(root + folder); int w = 0, h = 0, n = 0; check(stbi_info_from_memory((const stbi_uc *)j.data(), int(j.size()), &w, &h, &n) && w == 1280 && h == 720, "picture for the menu"); }
     // nothing usable, or meant to do harm
     _mkdir((root + "/Broken").c_str()); put(root + "/Broken/a.jpg", get(test + "/5 broken.jpg")); put(root + "/Broken/b.png", "\x89PNG\r\n\x1a\n");
     check(!own_build(root + "/Broken", 3, into(out), unread) && unread == "a.jpg" && !there(out + "/" + own_file_name(3)), "only broken pictures: no theme");

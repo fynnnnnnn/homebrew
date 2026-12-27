@@ -62,6 +62,18 @@ static std::string header(const std::string &head, const char *name) { // name i
     }
     return "";
 }
+#ifdef TRACE // only in "build.sh trace": the page measures itself on the console
+static const char tracer[] = R"(<script>{const q=[],say=t=>q.push(t.replace(/[^A-Za-z0-9 .,:_/()=-]/g,"_").replace(/ /g,"+"));
+setInterval(()=>{if(q.length)fetch("/trace?"+q.splice(0,3).join(";").slice(0,470)).catch(()=>{})},700);
+say("window "+innerWidth+"x"+innerHeight+" x"+devicePixelRatio+" card "+(innerWidth<=900));say("agent "+navigator.userAgent);
+addEventListener("error",e=>say("ERROR "+e.message+" line "+e.lineno));
+let n=0,last=0,worst=0,from=performance.now(),round=0;
+const frame=t=>{if(last)worst=Math.max(worst,t-last);last=t;n++;const d=t-from;if(d>5000){say("fps "+(n*1000/d).toFixed(1)+" longest "+worst.toFixed(0)+" ms drift "+(round%4!==3)+" "+tab+" "+(S&&S.theme));round++;$("sky").style.animation=round%4===3?"none":"";n=0;worst=0;from=t}requestAnimationFrame(frame)};requestAnimationFrame(frame);
+let asked=0;for(const w of ["keydown","click","wheel"])addEventListener(w,e=>{asked=performance.now();say(w+" "+(e.key||"")+" "+(e.keyCode||"")+" on "+(document.activeElement.dataset.t||document.activeElement.dataset.id||document.activeElement.id||document.activeElement.tagName))},true);
+let moves=0;addEventListener("mousemove",()=>{if(moves++%60===0)say("pointer moves")});
+new MutationObserver(()=>{if(asked){say("picture after "+(performance.now()-asked).toFixed(0)+" ms");asked=0}}).observe($("sky"),{subtree:true,attributes:true,attributeFilter:["class"]});
+setTimeout(()=>say("loaded after "+performance.now().toFixed(0)+" ms, state "+!!S+", pads "+[...(navigator.getGamepads?navigator.getGamepads():[])].filter(x=>x).length),1500)}</script>)";
+#endif
 std::string menu_answer(Shared &shared, const std::string &head, int port) {
     const std::string host = header(head, "host"), p = std::to_string(port);
     // Another name could be a web site that points its own name at the console
@@ -70,6 +82,15 @@ std::string menu_answer(Shared &shared, const std::string &head, int port) {
     if (b == std::string::npos) return answer("400 Bad Request", "text/plain", "");
     const std::string method = head.substr(0, a);
     std::string path = head.substr(a + 1, b - a - 1);
+#ifdef TRACE
+    if (method == "GET" && path.rfind("/trace?", 0) == 0) {
+        std::string t = path.substr(7, 900);
+        for (char &c : t) if (c == '+') c = ' '; else if (c < 33 || c > 126) c = '_';
+        std::lock_guard g(shared.lock);
+        if (shared.trace.size() < 200) shared.trace.push_back(t);
+        return answer("200 OK", "text/plain", "");
+    }
+#endif
     path = path.substr(0, path.find('?'));
     if (method == "GET") {
         if (path == "/state") { std::lock_guard g(shared.lock); return answer("200 OK", "application/json", state_json(shared)); }
@@ -80,6 +101,9 @@ std::string menu_answer(Shared &shared, const std::string &head, int port) {
         for (unsigned i = 0; i < web_asset_count; i++) {
             const Asset &w = web_assets[i];
             if (path == w.name && path == "/") { std::lock_guard g(shared.lock); shared.opened++; }
+#ifdef TRACE
+            if (path == w.name && path == "/") return answer("200 OK", w.type, std::string((const char *)w.data, w.size) + tracer);
+#endif
             if (path == w.name) return answer("200 OK", w.type, std::string((const char *)w.data, w.size), path == "/" ? "no-store" : "max-age=86400");
         }
         return answer("404 Not Found", "text/plain", "");

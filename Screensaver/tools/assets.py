@@ -23,6 +23,7 @@ themes = ["stars", "snow", "rain", "fireflies", "aurora", "embers", "deep_sea", 
 files = [("/", "text/html; charset=utf-8", page), ("/icon.png", "image/png", open(f"{thumbs}/icon.png", "rb").read())]
 files.append(("/icon512.png", "image/png", open(f"{thumbs}/icon512.png", "rb").read()))
 files += [(f"/theme/{t}.jpg", "image/jpeg", open(f"{thumbs}/{t}.jpg", "rb").read()) for t in themes]
+files += [(f"/big/{t}.jpg", "image/jpeg", open(f"{thumbs}/big_{t}.jpg", "rb").read()) for t in themes]
 code = ['#include "../src/assets.h"', '// The files are taken in by the assembler: as numbers, the compiler would need minutes for them']
 code.append('#ifdef _WIN32\n#define SECTION ".section .rdata\\n"\n#else\n#define SECTION ".section .rodata\\n"\n#endif')
 def array(name, path, size):

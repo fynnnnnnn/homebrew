@@ -21,7 +21,12 @@ else:
                      7: ("deep_sea", (0, 0, 3840, 2160)), 8: ("fireworks", (0, 0, 3840, 2160)), 9: ("blossoms", (300, 0, 3500, 1800)), 10: ("code", (900, 500, 2820, 1580)),
                      11: ("planet", (560, 300, 3440, 1920)), 12: ("lanterns", (0, 0, 3840, 2160))}[n]
         os.makedirs(f"{d}/../thumbs", exist_ok=True)
-        im.crop(box).resize((416, 234), Image.LANCZOS).point(lambda v: min(255, int(v * 1.35))).save(f"{d}/../thumbs/{name}.jpg", quality=85)
+        brighter = lambda v: min(255, int(v * 1.35))
+        im.crop(box).resize((416, 234), Image.LANCZOS).point(brighter).save(f"{d}/../thumbs/{name}.jpg", quality=85)
+        # The background of the menu: never made larger than it is
+        cx, cy, w = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, max(1920, box[2] - box[0]); h = w * 9 / 16
+        x, y = min(max(cx - w / 2, 0), 3840 - w), min(max(cy - h / 2, 0), 2160 - h)
+        im.crop((int(x), int(y), int(x + w), int(y + h))).resize((1920, 1080), Image.LANCZOS).point(brighter).save(f"{d}/../thumbs/big_{name}.jpg", quality=84, optimize=True)
     # The icon: a crescent moon over a starry sky, like a screen that has gone to sleep
     n = 2048
     y, x = np.mgrid[0:n, 0:n] / n

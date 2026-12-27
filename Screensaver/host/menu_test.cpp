@@ -16,7 +16,7 @@ int main(int argc, char **) {
         for (OwnEntry &e : s.own = own_list("build/host/themes")) e.thumb = own_thumb("build/host/themes/" + e.folder);
         printf("%d\n", menu_start(s)); fflush(stdout); Sleep(INFINITE); }
     check(has(ask("GET /"), "200 OK") && has(ask("GET /"), "const LANGS={") && !has(ask("GET /"), "/*LANGS*/"), "the page with all words");
-    for (int i = 1; i < int(scene::ThemeCount); i++) check(has(ask(std::string("GET /theme/") + scene::theme_names[i] + ".jpg"), "image/jpeg"), scene::theme_names[i]);
+    for (int i = 1; i < int(scene::ThemeCount); i++) check(has(ask(std::string("GET /theme/") + scene::theme_names[i] + ".jpg"), "image/jpeg") && has(ask(std::string("GET /big/") + scene::theme_names[i] + ".jpg"), "image/jpeg"), scene::theme_names[i]);
     check(has(ask("GET /state"), "\"shown\":\"de\"") && has(ask("GET /state"), "\"theme\":\"stars\""), "language of the console");
     check(has(ask("GET /state", "", "evil.example"), "403") && has(ask("POST /set/oled/yes", ""), "403") && !s.settings.oled && !s.changed, "other web sites cannot get in");
     check(has(ask("POST /set/oled/yes"), "\"oled\":true") && s.changed, "OLED mode on");

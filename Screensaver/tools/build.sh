@@ -2,13 +2,14 @@
 # build.sh          -> build/screensaver.elf for the PS5, with the helper for SceShellUI inside
 # build.sh soak     -> build/soak.elf: shows each theme, then ten quick rounds
 # build.sh soak 6   -> the same, only the theme with this number
+# build.sh trace    -> build/trace.elf: the menu writes its speed and the keys it gets into the log
 # build.sh tools    -> build/{minutes,readlog,klog,space,status,tile}.elf, see tools/
 # Uses the toolchain and the ShellUI loader of YT Music.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LLVM_CONFIG=/clang64/bin/llvm-config
 S=$(cd ../_toolchain/sdk1440/bin && pwd); CC=$S/prospero-clang; CXX=$S/prospero-clang++
-Y="../Youtube Music"; L="$Y/vendor/shellui-loader"; N=screensaver; [ "${1:-}" = soak ] && N=soak; O=build/ps5$N; mkdir -p "$O"
+Y="../Youtube Music"; L="$Y/vendor/shellui-loader"; N=screensaver; case "${1:-}" in soak|trace) N=$1;; esac; O=build/ps5$N; mkdir -p "$O"
 if [ "${1:-}" = tools ]; then
   for t in minutes readlog klog space; do "$CC" -O2 -Wall tools/$t.c -o build/$t.elf & done
   "$CXX" -std=c++20 -O2 -Wall -Isrc tools/status.cpp -lkernel_sys -lSceSystemService -o build/status.elf &
@@ -22,6 +23,7 @@ ID=-DHELPER_BUILD=0x$(cat src/helper.cpp src/helper.h src/pad.h src/scene.h | sh
 SH=(-std=c++20 -Os -fPIC -fno-exceptions -fno-rtti -fno-threadsafe-statics "-I$L" "$ID")
 APP=(-std=c++20 -O2 -ffunction-sections -fdata-sections -Wall -Wextra "-I$L" -Isrc "$ID")
 if [ $N = soak ]; then "$WIN_PY" tools/assets.py soak; APP+=(-DSOAK); [ -z "${2:-}" ] || APP+=("-DONLY=$2"); fi
+[ $N != trace ] || APP+=(-DTRACE)
 LIBS=(-lkernel_sys -lSceLibcInternal -lSceNet -lSceSystemService -lSceAppInstUtil -lc++ -lc++abi -Wl,--gc-sections -Wl,--icf=safe)
 "$CXX" "${SH[@]}" -O2 -Wall -Wextra -Wframe-larger-than=16384 -shared -Wl,-e,elf_main -Wl,-Bsymbolic -Wl,--hash-style=sysv src/helper.cpp -lkernel_sys -lSceLibcInternal -o "$O/helper.elf"
 "$WIN_PY" "$Y/tools/embed.py" "$O/helper.elf" helper_blob "$O/helper_blob.c"
