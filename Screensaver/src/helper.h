@@ -20,6 +20,7 @@ struct alignas(128) Message {
     std::uint32_t day_seconds, clock;  // the time of day; 0 no clock, 24 or 12 hours
     std::uint32_t theme, brightness, oled, seed; // see scene.h; percent
     std::uint64_t slot, expected;      // Show: the entry in the table of virtual functions, and what must be there
+    std::uint32_t own;                 // theme scene::Own: which one, see src/own.h
     std::uint32_t quiet;               // in every message: no sound of the console while the black screen is there
 };
 struct alignas(128) Answer {

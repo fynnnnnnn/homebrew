@@ -54,5 +54,7 @@ playlists or addresses, but have a look at a log file before you post it.
   the games that were open, so have a look at it before you post it.
 - Payload and helper talk over `127.0.0.1` without a password. Other payloads on the console could show or hide the
   screensaver, but they have full rights anyway.
+- Themes of your own are only copied from the folder `screensaver` on a USB stick. Their pictures are read in the payload, which
+  gives the interface newly made images and checked numbers. Still, only use pictures from people you trust.
 - The home screen icon is only added when you ask for it. As with YT Music, 14.40 then registers every folder in `/user/app`
   again.

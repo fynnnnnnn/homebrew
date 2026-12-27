@@ -21,7 +21,7 @@ WIN_PY=$(ls -d /c/Users/*/AppData/Local/Programs/Python/Python3*/python.exe | he
 ID=-DHELPER_BUILD=0x$(cat src/helper.cpp src/helper.h src/pad.h src/scene.h | sha256sum | cut -c1-8)u
 SH=(-std=c++20 -Os -fPIC -fno-exceptions -fno-rtti -fno-threadsafe-statics "-I$L" "$ID")
 APP=(-std=c++20 -O2 -ffunction-sections -fdata-sections -Wall -Wextra "-I$L" -Isrc "$ID")
-if [ $N = soak ]; then APP+=(-DSOAK); [ -z "${2:-}" ] || APP+=("-DONLY=$2"); fi
+if [ $N = soak ]; then "$WIN_PY" tools/assets.py soak; APP+=(-DSOAK); [ -z "${2:-}" ] || APP+=("-DONLY=$2"); fi
 LIBS=(-lkernel_sys -lSceLibcInternal -lSceNet -lSceSystemService -lSceAppInstUtil -lc++ -lc++abi -Wl,--gc-sections -Wl,--icf=safe)
 "$CXX" "${SH[@]}" -O2 -Wall -Wextra -Wframe-larger-than=16384 -shared -Wl,-e,elf_main -Wl,-Bsymbolic -Wl,--hash-style=sysv src/helper.cpp -lkernel_sys -lSceLibcInternal -o "$O/helper.elf"
 "$WIN_PY" "$Y/tools/embed.py" "$O/helper.elf" helper_blob "$O/helper_blob.c"
@@ -32,8 +32,11 @@ LIBS=(-lkernel_sys -lSceLibcInternal -lSceNet -lSceSystemService -lSceAppInstUti
 "$CXX" "${SH[@]}" -c "$L/remote_call.cpp" -o "$O/remote_call.o" &
 "$CXX" "${APP[@]}" -c src/main.cpp -o "$O/main.o" &
 "$CXX" "${APP[@]}" -c src/menu.cpp -o "$O/menu.o" &
+"$CXX" "${APP[@]}" -c src/own.cpp -o "$O/own.o" &
 "$CXX" "${APP[@]}" -c build/assets.cpp -o "$O/assets.o" &
+EXTRA=()
+if [ $N = soak ]; then "$CXX" "${APP[@]}" -c build/soak/assets.cpp -o "$O/soak.o" & EXTRA=("$O/soak.o"); fi
 for j in $(jobs -p); do wait "$j"; done
-"$CXX" "$O"/{helper_blob,pt,loader,injector,remote_call,main,menu,assets}.o "${LIBS[@]}" -o build/$N.elf
+"$CXX" "$O"/{helper_blob,pt,loader,injector,remote_call,main,menu,own,assets}.o "${EXTRA[@]}" "${LIBS[@]}" -o build/$N.elf
 "$S/prospero-strip" --strip-all build/$N.elf
 ls -la build/$N.elf

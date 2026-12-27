@@ -18,7 +18,7 @@ inline int console_language(int id) { // what sceSystemServiceParamGetInt(1) say
     default: return EN;
     }
 }
-enum Saying { Name, After, Off, Open, NotStarted, NoSupport, Restarted, CannotDraw, SayingCount };
+enum Saying { Name, After, Off, Open, NotStarted, NoSupport, Restarted, CannotDraw, Copied, SayingCount };
 inline const char *const sayings[SayingCount][LanguageCount] = {
     {"Screensaver", "Bildschirmschoner", "Salvapantallas", "Protetor de tela", "Économiseur d’écran", "Salvaschermo", "Wygaszacz ekranu", "Ekran koruyucu"},
     {"Starts after %s min without input", "Geht nach %s Min. ohne Eingabe an", "Se activa tras %s min sin actividad", "Inicia após %s min sem uso", "Démarre après %s min d’inactivité", "Parte dopo %s min di inattività",
@@ -32,4 +32,6 @@ inline const char *const sayings[SayingCount][LanguageCount] = {
      "Interrotto: l’interfaccia della PS5 si è riavviata", "Zatrzymano: interfejs PS5 uruchomił się ponownie", "Durduruldu: PS5 arayüzü yeniden başladı"},
     {"Stopped: drawing does not work", "Beendet: Zeichnen klappt nicht", "Detenido: no se puede dibujar", "Encerrado: não é possível desenhar", "Arrêté : l’affichage ne fonctionne pas", "Interrotto: impossibile disegnare",
      "Zatrzymano: nie można rysować", "Durduruldu: çizim çalışmıyor"},
+    {"Themes copied from the USB stick: %d", "Themes vom USB-Stick kopiert: %d", "Temas copiados de la memoria USB: %d", "Temas copiados do pendrive: %d", "Thèmes copiés depuis la clé USB : %d", "Temi copiati dalla chiavetta USB: %d",
+     "Motywy skopiowane z pamięci USB: %d", "USB bellekten kopyalanan tema: %d"},
 };

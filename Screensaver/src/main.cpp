@@ -5,6 +5,7 @@
 #include "assets.h"
 #include "helper.h"
 #include "menu.h"
+#include "own.h"
 #include "saver.h"
 #include "stable_shellui_injector.hpp"
 #include "tile.h"
@@ -12,6 +13,8 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <csignal>
+#include <dirent.h>
+#include <pthread.h>
 #include <cstdarg>
 #include <cstdio>
 #include <initializer_list>
@@ -361,12 +364,18 @@ static void watch_music() {
     }
 }
 
-static void put_pictures() { // into the /Temp of SceShellUI, which is on the SSD; without them there is only the clock
-    unsigned good = 0, folders = 0;
+static std::vector<std::string> temp_folders() {
+    std::vector<std::string> found;
     for (int i = 0; i < 4; i++) {
         const std::string folder = "/mnt/sandbox/NPXS40087_00" + std::to_string(i) + "/Temp";
         struct stat s{};
-        if (stat(folder.c_str(), &s) || !S_ISDIR(s.st_mode)) continue;
+        if (!stat(folder.c_str(), &s) && S_ISDIR(s.st_mode)) found.push_back(folder);
+    }
+    return found;
+}
+static void put_pictures() { // into the /Temp of SceShellUI, which is on the SSD; without them there is only the clock
+    unsigned good = 0, folders = 0;
+    for (const std::string &folder : temp_folders()) {
         folders++;
         good = 0;
         for (unsigned k = 0; k < image_asset_count; k++) {
@@ -382,13 +391,129 @@ static void put_pictures() { // into the /Temp of SceShellUI, which is on the SS
         for (int i = 0; i < 4; i++) unlink(("/mnt/sandbox/NPXS40087_00" + std::to_string(i) + "/Temp/screensaver_" + old + ".png").c_str()); // of our first version
     for (unsigned k = 0; k < image_asset_count; k++) unlink(("/system_tmp/scr_" + std::string(image_assets[k].name) + ".png").c_str()); // a test version put them there, and that folder is tiny
 }
+// ---- themes of the user ---- (own.h) in a thread of their own: reading and changing large pictures takes a while
+#define THEMES FOLDER "/themes"
+static std::atomic<uint32_t> own_ready{0};   // the images of this one are in /Temp
+static std::atomic<bool> own_again{false};   // SceShellUI has restarted: look whether they are still there
+static bool own_complete(uint32_t id) {
+    const auto folders = temp_folders();
+    for (const std::string &folder : folders) {
+        const std::string data = read_file((folder + "/" + own_file_name(id)).c_str());
+        scene::OwnTheme t;
+        if (data.size() != sizeof t) return false;
+        memcpy(&t, data.data(), sizeof t);
+        if (t.id != id || !scene::usable(t)) return false;
+        struct stat s{};
+        const auto there = [&](int image) { return !stat((folder + "/" + own_image_name(id, scene::kOwnFirst + image)).c_str(), &s) && s.st_size > 0; };
+        for (unsigned i = 0; i < t.pictures; i++) if (!there(int(i))) return false;
+        for (unsigned l = 0; l < t.layers; l++) for (unsigned v = 0; v < t.layer[l].versions; v++) if (!there(scene::kOwnPictures + int(l) * scene::kOwnVersions + int(v))) return false;
+    }
+    return !folders.empty();
+}
+static void own_tidy(uint32_t keep) { // only one at a time stays in /Temp
+    const std::string mine = own_file_name(keep).substr(0, 24);
+    for (const std::string &folder : temp_folders()) if (DIR *d = opendir(folder.c_str())) {
+        std::vector<std::string> old;
+        while (const dirent *e = readdir(d)) if (!strncmp(e->d_name, "screensaver_own_", 16) && mine != std::string(e->d_name).substr(0, 24)) old.push_back(folder + "/" + e->d_name);
+        closedir(d);
+        for (const auto &path : old) unlink(path.c_str());
+    }
+}
+static bool own_make(const std::string &folder, uint32_t id, std::string &unread) {
+    unread.clear();
+    if (own_complete(id)) return true;
+    const double t = seconds();
+    size_t bytes = 0;
+    const auto folders = temp_folders();
+    const bool ok = !folders.empty() && own_build(folder, id, [&](const std::string &name, const std::string &data) {
+        bool good = !data.empty();
+        for (const std::string &to : folders) good = write_file(to + "/" + name, data.data(), data.size()) && !chmod((to + "/" + name).c_str(), 0666) && good;
+        bytes += data.size();
+        return good;
+    }, unread);
+    note("own theme %08x: %s, %zu KB, %.1f s%s%s", (unsigned)id, ok ? "ready" : "FAILED", bytes / 1024, seconds() - t, unread.empty() ? "" : ", cannot read ", unread.c_str());
+    if (ok) own_tidy(id);
+    return ok;
+}
+static void *own_work(void *) {
+    std::vector<OwnEntry> list;
+    bool stick[8] = {};
+    double scanned = -100, looked = -100;
+    uint32_t failed = 0;
+    for (;; usleep(300000)) {
+        std::string remove, wanted;
+        { std::lock_guard g(shared.lock); remove.swap(shared.own_remove); }
+        if (!remove.empty()) { note("own theme removed: %d", own_remove(THEMES, remove)); scanned = -100; }
+        if (seconds() - looked > 3) {
+            looked = seconds();
+            for (int i = 0; i < 8; i++) {
+                const std::string path = "/mnt/usb" + std::to_string(i) + "/screensaver";
+                struct stat s{};
+                const bool there = !stat(path.c_str(), &s) && S_ISDIR(s.st_mode);
+                if (there && !stick[i]) { // it has just been plugged in
+                    const int n = own_import(path, THEMES);
+                    note("USB stick %d: %d themes are new, %.1f s", i, n, seconds() - looked);
+                    if (n) { char text[160]; snprintf(text, sizeof text, say(Copied).c_str(), n); tell(say(Name) + "\n" + text); }
+                    scanned = -100;
+                }
+                stick[i] = there;
+            }
+        }
+        if (seconds() - scanned > 10) {
+            scanned = seconds();
+            std::vector<OwnEntry> now = own_list(THEMES);
+            bool same = now.size() == list.size();
+            for (OwnEntry &e : now) {
+                for (const OwnEntry &o : list) if (o.key == e.key && o.version == e.version) e.thumb = o.thumb;
+                if (e.thumb.empty()) { same = false; e.thumb = own_thumb(THEMES "/" + e.folder); }
+            }
+            if (!same) {
+                list = now;
+                std::lock_guard g(shared.lock);
+                shared.own = list;
+                note("own themes: %zu", list.size());
+            }
+        }
+        { std::lock_guard g(shared.lock); if (shared.settings.theme == scene::Own) wanted = shared.settings.own; }
+        if (own_again.exchange(false)) own_ready = 0;
+        if (wanted.empty()) continue;
+        uint32_t id = 0;
+        for (const OwnEntry &e : list) if (e.folder == wanted) id = e.version;
+        std::string unread;
+        int state = Shared::OwnReady;
+        if (!id) { own_ready = 0; state = Shared::OwnFailed; }
+        else if (id == own_ready) { std::lock_guard g(shared.lock); if (shared.settings.own == wanted) shared.own_state = state; continue; }
+        else if (id == failed) state = Shared::OwnFailed;
+        else {
+            { std::lock_guard g(shared.lock); shared.own_state = Shared::OwnWorking; }
+            const bool ok = own_make(THEMES "/" + wanted, id, unread);
+            own_ready = ok ? id : 0;
+            failed = ok ? 0 : id;
+            state = ok ? Shared::OwnReady : Shared::OwnFailed;
+            std::lock_guard g(shared.lock);
+            if (shared.settings.own == wanted) shared.own_unread = unread;
+        }
+        std::lock_guard g(shared.lock);
+        if (shared.settings.own == wanted) shared.own_state = state;
+    }
+}
+static void own_start() {
+    mkdir(THEMES, 0777);
+    pthread_attr_t a;
+    pthread_t thread;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 2 << 20); // the usual one could be too small for reading pictures
+    if (pthread_create(&thread, &a, own_work, nullptr)) note("own themes: no thread"); else pthread_detach(thread);
+    pthread_attr_destroy(&a);
+}
 static Message show_message(const Settings &s, uint64_t slot, uint64_t expected) {
     static uint32_t turn = uint32_t(time(nullptr));
     turn++;
     Message m = command(helper::Show);
     m.slot = slot;
     m.expected = expected;
-    m.theme = uint32_t(s.theme == kChanging ? 1 + turn % (scene::ThemeCount - 1) : s.theme);
+    m.own = own_ready;
+    m.theme = uint32_t(s.theme == kChanging ? 1 + turn % (scene::ThemeCount - 1) : s.theme == scene::Own && !m.own ? int(scene::Stars) : s.theme); // stars until the user's one is ready
     m.clock = uint32_t(m.theme == scene::Clock && !s.clock ? 24 : s.clock); // "clock only" has one
     m.brightness = uint32_t(s.brightness);
     m.oled = s.oled;
@@ -401,6 +526,42 @@ static void note_speed() {
          last.step_max_us / 1e3, last.remove_us / 1e3, last.missing >> 63 ? ", IMAGES MISSING" : "");
 }
 
+#ifdef SOAK
+extern const Asset soak_assets[]; // the pictures of a theme as a user would make it, see tools/build.sh
+extern const unsigned soak_asset_count;
+static bool soak_own(uint64_t slot, uint64_t expected, int pid) { // pictures of different sizes that change every five seconds
+    const std::string folder = FOLDER "/soak";
+    mkdir(folder.c_str(), 0777);
+    bool ok = true;
+    for (unsigned i = 0; i < soak_asset_count; i++) ok = write_file(folder + "/" + soak_assets[i].name, soak_assets[i].data, soak_assets[i].size) && ok;
+    std::string unread;
+    const bool made = ok && own_make(folder, 0x50a4, unread);
+    own_remove(FOLDER, "soak");
+    if (!made) return false;
+    own_ready = 0x50a4;
+    Settings s;
+    s.theme = scene::Own;
+    shell_pid();
+    note("own theme: SceShellUI uses %ld MB before", shell_pages / 64);
+    send_message(show_message(s, slot, expected));
+    const double t = seconds();
+    bool stayed = false;
+    for (int i = 0; seconds() - t < 38; i++) {
+        usleep(100000);
+        ask(helper::Report, 0.2);
+        if (seconds() - t > 2) stayed = (i == 0 || stayed || seconds() - t < 2.3) && last.state == helper::Shown;
+        if (i % 40 == 39) { shell_pid(); note("own theme: %.0f s, state %u, %u images, %ld MB, longest step %.1f ms", seconds() - t, last.state, last.boxes, shell_pages / 64, last.step_max_us / 1e3); }
+    }
+    ask(helper::Hide, 1);
+    const double h = seconds();
+    while (seconds() - h < 2 && last.hooked) { usleep(20000); ask(helper::Report, 0.2); }
+    note_speed();
+    own_tidy(0);
+    const bool good = stayed && !(last.missing >> 63) && last.boxes > 900 && last.state == helper::Gone && shell_pid() == pid;
+    note("own theme: %s, %ld MB after", good ? "GOOD" : "WRONG", shell_pages / 64);
+    return good;
+}
+#endif
 int main() {
     syscall(SYS_thr_set_name, -1, "Screensaver.elf"); // for the list of processes, or it is just "payload.elf". Payload Manager only lists names with .elf
     signal(SIGPIPE, SIG_IGN); // the PC may stop listening to the log at any time
@@ -421,7 +582,7 @@ int main() {
     }
     Settings settings = parse_settings(file);
     { std::lock_guard g(shared.lock); shared.settings = settings; }
-    note("screensaver, firmware %08x, helper %08x, %g minutes, language %d of the console, %s", kernel_get_fw_version(), (unsigned)HELPER_BUILD, settings.minutes, id, theme_text(settings.theme).c_str());
+    note("screensaver, firmware %08x, helper %08x, %g minutes, language %d of the console, %s", kernel_get_fw_version(), (unsigned)HELPER_BUILD, settings.minutes, id, theme_text(settings).c_str());
     put_pictures();
     channel = socket(AF_INET, SOCK_DGRAM, 0);
     sockaddr_in a{};
@@ -441,7 +602,7 @@ int main() {
         if (!place(helper::at_home(front), sceSystemServiceGetAppIdOfRunningBigApp())) { tell("Test: nothing in front"); return 1; }
         note("in front: %u (1 game, 2 home menu, 3 system)", front);
         if (!find_slot(pid, slot, expected)) { tell("Test: no safe entry"); return 1; }
-        tell("Test: 60 s");
+        tell("Test: 150 s");
         sleep(6);
         constexpr int themes = scene::ThemeCount;
         int good = 0, rounds = 0;
@@ -466,7 +627,7 @@ int main() {
             while (seconds() - h < 2 && (last.hooked || last.muted)) { usleep(20000); ask(helper::Report, 0.2); }
             uint64_t now = 0;
             { Rights rights; if (rights.ok) mdbg_copyout(pid, (intptr_t)slot, &now, 8); }
-            note("round %d %s: shown=%d after %.2f, stayed=%d, gone after %.2f, calls %u, state %u, failed step %s, entry back %d", rounds + 1, theme_text(s.theme).c_str(), came, shown, stayed, seconds() - h, last.frames, last.state,
+            note("round %d %s: shown=%d after %.2f, stayed=%d, gone after %.2f, calls %u, state %u, failed step %s, entry back %d", rounds + 1, theme_text(s).c_str(), came, shown, stayed, seconds() - h, last.frames, last.state,
                  helper::step_name(last.failed_step), now == expected);
             note("silent %d, sound right: %d, sound back: %d, on the screen: %d", quiet, sound, !last.muted, drawn);
             note_speed();
@@ -482,8 +643,9 @@ int main() {
         }
         quiet = false;
         ask(helper::Hide, 1);
-        note("RESULT %d of %d, SceShellUI still the same: %d", good, scene::ThemeCount + 10, shell_pid() == pid);
-        tell("Test: " + std::to_string(good) + " / " + std::to_string(scene::ThemeCount + 10));
+        if (last.state != helper::Failed && shell_pid() == pid) good += soak_own(slot, expected, pid);
+        note("RESULT %d of %d, SceShellUI still the same: %d", good, scene::ThemeCount + 11, shell_pid() == pid);
+        tell("Test: " + std::to_string(good) + " / " + std::to_string(scene::ThemeCount + 11));
         return 0;
     }
 #endif
@@ -496,6 +658,7 @@ int main() {
         if (ok && !last.muted) unlink(muted_mark);
     }
     std::thread(watch_music).detach();
+    own_start();
     shared.tile = has_tile() ? HasTile : NoTile;
     const bool menu = menu_start(shared);
     if (!menu || !tell_menu(when(settings.minutes))) tell(say(Name) + "\n" + when(settings.minutes));
@@ -529,11 +692,12 @@ int main() {
             if (shared.opened) note("menu opened");
             shared.opened = 0;
             if (menu_changed) settings = shared.settings;
+            if (t < preview_until && settings.theme == scene::Own && shared.own_state == Shared::OwnWorking) { automatic.last_input = t; preview_until = t + 60; } // wait for it
         }
         if (menu_changed) {
             file = settings_text(settings);
             if (!write_file(path, file.data(), file.size())) note("the settings file cannot be written");
-            note("menu: %s, %g minutes, oled %d, brightness %d, clock %d, videos %d, home %d, quiet %d, language %s", theme_text(settings.theme).c_str(), settings.minutes, settings.oled, settings.brightness, settings.clock, settings.videos, settings.home, settings.quiet, settings.language.empty() ? "auto" : settings.language.c_str());
+            note("menu: %s, %g minutes, oled %d, brightness %d, clock %d, videos %d, home %d, quiet %d, language %s", theme_text(settings).c_str(), settings.minutes, settings.oled, settings.brightness, settings.clock, settings.videos, settings.home, settings.quiet, settings.language.empty() ? "auto" : settings.language.c_str());
             may = allowed(settings, title, video);
             file_checked = t;
         } else if (t - file_checked > 5) {
@@ -565,6 +729,7 @@ int main() {
             pid = shell_pid();
             slot = 0;
             put_pictures();
+            own_again = true;
             if (pid <= 0 || !start_helper(pid, problem)) { note("not started again: %s", problem.c_str()); tell(Restarted); break; }
             if (!stat(muted_mark, &mark)) ask(helper::Loud, 2);
             inputs = last.inputs;
@@ -611,7 +776,7 @@ int main() {
         if (action == Automatic::Hide) send_message(command(helper::Hide));
         if (action == Automatic::Show && !last.hooked) {
             if (!slot && !find_slot(pid, slot, expected)) { note("no safe entry"); automatic.not_before = t + 30; continue; }
-            note("nobody there for %.0f seconds: %s", t - automatic.last_input, theme_text(settings.theme).c_str());
+            note("nobody there for %.0f seconds: %s", t - automatic.last_input, theme_text(settings).c_str());
             send_message(show_message(settings, slot, expected));
             asked = t;
             drawn = t;

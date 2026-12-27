@@ -6,18 +6,20 @@ import numpy as np
 from PIL import Image, ImageDraw
 if sys.argv[1] == "prepare":
     for f in os.listdir(sys.argv[2]):
-        if f.endswith(".png"):
+        if f.endswith((".png", ".jpg")):
             im = Image.open(f"{sys.argv[2]}/{f}").convert("RGBA")
             open(f"{sys.argv[2]}/{f[:-4]}.raw", "wb").write(struct.pack("<ii", *im.size) + im.tobytes())
 else:
     d = sys.argv[2]
-    for n in range(1, 7):
+    for n in range(1, 13):
         im = Image.frombytes("RGB", (3840, 2160), open(f"{d}/{n}.raw", "rb").read())
         im.save(f"{d}/{n}.png")
         os.remove(f"{d}/{n}.raw")
         # A piece of the picture for the menu, so that small things can still be seen
         name, box = {1: ("stars", (700, 200, 1660, 740)), 2: ("snow", (1200, 300, 2160, 840)), 3: ("rain", (600, 940, 2520, 2020)), 4: ("fireflies", (900, 1080, 2820, 2160)),
-                     5: ("aurora", (0, 0, 3840, 2160)), 6: ("embers", (900, 800, 3318, 2160))}[n]
+                     5: ("aurora", (0, 0, 3840, 2160)), 6: ("embers", (900, 800, 3318, 2160)),
+                     7: ("deep_sea", (0, 0, 3840, 2160)), 8: ("fireworks", (0, 0, 3840, 2160)), 9: ("blossoms", (300, 0, 3500, 1800)), 10: ("code", (900, 500, 2820, 1580)),
+                     11: ("planet", (560, 300, 3440, 1920)), 12: ("lanterns", (0, 0, 3840, 2160))}[n]
         os.makedirs(f"{d}/../thumbs", exist_ok=True)
         im.crop(box).resize((416, 234), Image.LANCZOS).point(lambda v: min(255, int(v * 1.35))).save(f"{d}/../thumbs/{name}.jpg", quality=85)
     # The icon: a crescent moon over a starry sky, like a screen that has gone to sleep

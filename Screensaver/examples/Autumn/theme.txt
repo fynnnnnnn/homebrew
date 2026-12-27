@@ -1,0 +1,35 @@
+# An example for a theme of your own. Copy the whole folder "Autumn" into a folder "screensaver" on a USB stick.
+# Lines that begin with # are only notes. What you leave out has a default. All of it is explained in the readme.
+name = Autumn
+
+# Every picture in this folder that no particles use is shown in the background. There is one here: forest.jpg
+seconds = 30
+zoom = yes
+brightness = 80
+
+# Up to four times: something that moves in front of it
+[particles]
+image = leaf_red.png
+count = 26
+size = 22-64
+speed = 30-85
+direction = 105
+sway = 60
+
+[particles]
+image = leaf_gold.png
+count = 34
+size = 16-52
+speed = 26-75
+direction = 100
+sway = 70
+
+[particles]
+image = firefly
+count = 40
+size = 10-26
+speed = 4-14
+direction = up
+life = 5-12
+twinkle = 90
+brightness = 30-70

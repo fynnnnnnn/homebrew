@@ -14,6 +14,11 @@ struct Shared {
     bool preview = false;    // wanted by the menu
     int tile = 0;            // on the home screen, see Tile
     int tile_wish = 0;       // of the menu: 1 add, 2 remove
+    enum OwnState { OwnReady, OwnWorking, OwnFailed };
+    std::vector<OwnEntry> own;  // the user's themes
+    int own_state = OwnReady;   // of the chosen one
+    std::string own_unread;     // a picture in it that cannot be read
+    std::string own_remove;     // wanted by the menu: the folder
     int opened = 0;          // how often the page was loaded, for the log
     int spoken() const { const int l = find_language(settings.language); return l < 0 ? language : l; } // with the lock held
 };

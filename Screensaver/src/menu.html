@@ -19,6 +19,7 @@ button:disabled{color:#737b8c;cursor:default;border-color:#1b1f29}
 header{display:flex;align-items:center;gap:16px;margin-bottom:6px}
 h1{font-size:27px;margin:0;flex:1}
 h2{font-size:18px;margin:28px 0 11px}
+p{color:#a8b0bf;font-size:15px;max-width:760px;margin:11px 0}
 small{color:#a8b0bf;font-size:14px;display:block}
 #play{background:#6ea8ff;border-color:#6ea8ff;color:#06101f;font-weight:600}
 #play:hover{border-color:#fff}
@@ -45,6 +46,7 @@ small{color:#a8b0bf;font-size:14px;display:block}
 <header><img src="/icon.png" alt="" width="44" height="44"><h1 data-t="title"></h1><button id="play" data-t="preview"></button></header>
 <div id="note" role="status" hidden></div>
 <h2 data-t="theme"></h2><div id="themes" class="themes"></div>
+<h2 data-t="own"></h2><div id="own" class="themes"></div><p id="ownhelp" data-t="own_"></p><button id="ownremove" hidden></button>
 <h2 data-t="when"></h2><div id="minutes" class="row"></div>
 <div class="cols">
 <section><h2 data-t="oled"></h2><button id="oled" class="wide"><span data-t="oled_"></span><i></i></button></section>
@@ -57,7 +59,7 @@ small{color:#a8b0bf;font-size:14px;display:block}
 <h2 data-t="lang"></h2><div id="lang" class="row"></div>
 <script>
 /*LANGS*/
-const THEMES=["stars","snow","aurora","fireflies","rain","embers","clock","changing"],$=i=>document.getElementById(i);
+const THEMES=["stars","snow","aurora","fireflies","rain","embers","deep_sea","planet","fireworks","lanterns","blossoms","code","clock","changing"],$=i=>document.getElementById(i);
 let S=null,T=LANGS.en,hide=0;
 function note(text,bad){const n=$("note");n.textContent=text||"";n.hidden=!text;n.className=bad?"bad":"";clearTimeout(hide);if(text&&!bad)hide=setTimeout(()=>n.hidden=true,9000)}
 function choices(id,key,list,now){ // keeps the buttons that are there, so that the controller does not lose its place
@@ -85,6 +87,7 @@ function show(){
     if(name==="changing"){const s=document.createElement("small");s.textContent=T.t_changing_;b.lastChild.append(s)}
     b.onclick=()=>set("theme",name);b.classList.toggle("on",S.theme===name);b.setAttribute("aria-pressed",S.theme===name);
   });
+  showOwn();
   const m=[1,2,5,10,15,30,60];if(S.minutes&&!m.includes(S.minutes)){m.push(S.minutes);m.sort((a,b)=>a-b)}
   $("minutes").replaceChildren(...[...$("minutes").children].slice(0,m.length+1));
   choices("minutes","minutes",[...m.map(v=>[v,v+" "+T.min]),[0,T.off]],S.minutes);
@@ -97,17 +100,37 @@ function show(){
   tile.onclick=async()=>{try{S=await ask(S.tile===1?"/tile/remove":"/tile/add",true);show()}catch(e){note(T.lost,true)}};
   $("never").querySelector("b").textContent=T.never;$("never").querySelector("small").textContent=S.title||T.nogame;
 }
+let sure="";
+function showOwn(){ // names come from the user's files: only ever as text
+  const box=$("own"),list=S.own||[];
+  while(box.children.length>list.length)box.lastChild.remove();
+  list.forEach((o,i)=>{
+    let b=box.children[i];
+    if(!b){b=document.createElement("button");b.type="button";b.append(document.createElement("span"),document.createElement("span"));b.firstChild.className="pic";box.append(b)}
+    const on=S.theme==="own/"+o.key,pic='url("/own/'+o.key+".jpg?"+o.version+'")';
+    if(b.dataset.pic!==pic){b.dataset.pic=pic;b.firstChild.style.backgroundImage=pic}
+    b.lastChild.textContent=o.name;
+    const text=on&&S.own_state===1?T.own_wait:on&&S.own_state===2?T.own_none:o.line?T.own_line.replace("#",o.line):o.unread?T.own_unread.replace("#",o.unread):"";
+    if(text){const s=document.createElement("small");s.textContent=text;b.lastChild.append(s)}
+    b.onclick=()=>post("/own/"+o.key);b.classList.toggle("on",on);b.setAttribute("aria-pressed",on);
+  });
+  const mine=list.find(o=>S.theme==="own/"+o.key),e=$("ownremove");
+  e.hidden=!mine;$("play").disabled=!!mine&&S.own_state===1;
+  if(!mine||sure!==mine.key)sure="";
+  if(mine){e.textContent=sure?T.own_sure:T.own_remove.replace("#",mine.name);e.onclick=()=>{if(sure){sure="";post("/own/"+mine.key+"/remove")}else{sure=mine.key;showOwn()}}}
+}
+function post(path){busy=busy.then(async()=>{try{S=await ask(path,true);show();note("")}catch(e){note(/^\d/.test(e.message)?T.failed:T.lost,true)}})}
 async function ask(path,post){
   const r=await fetch(path,post?{method:"POST",headers:{"X-Screensaver":"1"}}:{cache:"no-store"});
   if(!r.ok)throw new Error(r.status);
   return r.json();
 }
 let busy=Promise.resolve();
-function set(key,value){busy=busy.then(async()=>{try{S=await ask("/set/"+key+"/"+value,true);show();note("")}catch(e){note(/^\d/.test(e.message)?T.failed:T.lost,true)}})}
+function set(key,value){post("/set/"+key+"/"+value)}
 $("play").onclick=async()=>{try{S=await ask("/preview",true);show();note(T.preview_)}catch(e){note(T.lost,true)}};
 async function load(){try{const had=!S;S=await ask("/state");show();if($("note").className==="bad")note("");if(had)$("play").focus()}catch(e){show2();note(T.lost,true)}}
 function show2(){if(!S){T=LANGS[(navigator.language||"").slice(0,2)]||LANGS.en;document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t])}}
-load();setInterval(load,4000);
+load();setInterval(load,4000);setInterval(()=>{if(S&&S.own_state===1)load()},1000);
 </script>
 </body>
 </html>

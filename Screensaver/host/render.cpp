@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Draws a theme on the PC the way the console does: render <theme number> <seconds> <images folder, raw RGBA> <out.raw>
+// Draws a theme on the PC the way the console does: render <theme number> <seconds> <images folder, raw RGBA> <out.raw> [folder made by own_test build]
 #include "../src/scene.h"
 #include <cstdio>
 #include <cstdlib>
@@ -14,14 +14,17 @@ static Picture load(const std::string &f) {
     i.p.resize(size_t(i.w) * i.h * 4); fread(i.p.data(), 1, i.p.size(), in); fclose(in);
     return i;
 }
-int main(int, char **a) {
+int main(int argc, char **a) {
     const int W = 3840, H = 2160, D = 2; // two pixels for each unit
     static scene::Scene s;
     const auto theme = scene::Theme(atoi(a[1]));
-    s.start(theme, W / D, H / D, 77);
+    static scene::OwnTheme own;
+    if (argc > 5) { FILE *f = fopen((std::string(a[5]) + "/screensaver_own_00000001.bin").c_str(), "rb"); if (!f || fread(&own, sizeof own, 1, f) != 1 || !scene::usable(own)) return 1; fclose(f); }
+    s.start(theme, W / D, H / D, 77, &own);
     for (int i = 0; i < atof(a[2]) * 60; i++) s.step(1 / 60.f);
-    std::vector<Picture> images(scene::ImageCount);
-    for (int i = 0; i < scene::ImageCount; i++) if (scene::image_used(i, theme)) images[i] = load(std::string(a[3]) + "/" + scene::image_names[i] + ".raw");
+    std::vector<Picture> images(256);
+    for (int i = 0; i < s.count; i++) if (const int n = s.s[i].image - scene::kOwnFirst; n >= 0 && !images[s.s[i].image].w) images[s.s[i].image] = load(std::string(a[5]) + "/screensaver_own_00000001_" + std::to_string(n) + ".raw");
+    for (int i = 0; i < scene::ImageCount; i++) if (scene::image_used(i, theme == scene::Own ? scene::Theme(own.effect) : theme)) images[i] = load(std::string(a[3]) + "/" + scene::image_names[i] + ".raw");
     std::vector<float> out(W * H * 3);
     for (int i = 0; i < s.count; i++) {
         auto p = s.s[i];

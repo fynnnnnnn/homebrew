@@ -38,6 +38,7 @@ static std::uint32_t scene_handle, box_handle, label_handle, sprite_handles[scen
 static int sprites_made;
 static char folder[24];
 static bool pictures[scene::ThemeCount]; // of these themes, the images are there
+static scene::OwnTheme own; // of the user, as the payload has checked it
 
 static const unsigned char black[] = { // 64 x 36 pixels
     137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,64,0,0,0,36,8,2,0,0,0,182,110,171,197,0,0,0,29,73,68,65,84,120,218,237,193,1,1,0,0,0,130,32,255,175,
@@ -100,19 +101,38 @@ static void look() {
         return;
     }
 }
+static void image_path(char (&path)[96], const char *before, int image) { // the names of the user's images are the ones of own_image_name in src/own.cpp
+    const int i = image - scene::kOwnFirst;
+    if (i < 0) snprintf(path, sizeof path, "%s%s/screensaver_%s.png", before, folder, scene::image_names[image]);
+    else snprintf(path, sizeof path, "%s%s/screensaver_own_%08x_%d.%s", before, folder, (unsigned)own.id, i, i < scene::kOwnPictures ? "jpg" : "png");
+}
+static bool picture_there(int image) {
+    char path[96];
+    image_path(path, "", image);
+    FILE *in = fopen(path, "rb");
+    unsigned char first[4] = {};
+    const bool ok = in && fread(first, 1, 4, in) == 4 && ((first[1] == 'P' && first[2] == 'N') || (first[0] == 0xff && first[1] == 0xd8));
+    if (in) fclose(in);
+    return ok;
+}
 static bool pictures_there(scene::Theme theme) { // the payload has put them into our /Temp; on the helper's thread, before drawing begins
     if (theme == scene::Clock || pictures[theme]) return true;
-    for (unsigned i = 0; i < scene::ImageCount; i++) {
-        if (!scene::image_used(i, theme)) continue;
-        char path[96];
-        snprintf(path, sizeof path, "%s/screensaver_%s.png", folder, scene::image_names[i]);
-        FILE *in = fopen(path, "rb");
-        unsigned char first[4] = {};
-        const bool ok = in && fread(first, 1, 4, in) == 4 && first[1] == 'P' && first[2] == 'N';
-        if (in) fclose(in);
-        if (!ok) return false;
-    }
+    for (unsigned i = 0; i < scene::ImageCount; i++) if (scene::image_used(i, theme) && !picture_there(int(i))) return false;
     return pictures[theme] = true;
+}
+static bool own_there(std::uint32_t id) {
+    if (own.id != id || !own.mark) {
+        char path[96];
+        snprintf(path, sizeof path, "%s/screensaver_own_%08x.bin", folder, (unsigned)id);
+        FILE *in = fopen(path, "rb");
+        own.mark = 0;
+        const bool ok = in && fread(&own, 1, sizeof own, in) == sizeof own;
+        if (in) fclose(in);
+        if (!ok || own.id != id || !scene::usable(own)) { own.mark = 0; return false; }
+    }
+    for (unsigned i = 0; i < own.pictures; i++) if (!picture_there(scene::kOwnFirst + int(i))) return false;
+    for (unsigned l = 0; l < own.layers; l++) for (unsigned v = 0; v < own.layer[l].versions; v++) if (!picture_there(scene::kOwnFirst + scene::kOwnPictures + int(l) * scene::kOwnVersions + int(v))) return false;
+    return pictures_there(scene::Theme(own.effect));
 }
 static void look_front() { // what is in front?
     if (!answer.looked || !items[FocusLayer]) return;
@@ -177,7 +197,7 @@ static void place_clock(void *label) { // now and then at another place, so that
     number(LabelY, label, answer.height * (0.05f + 0.75f * float(random >> 24) / 255));
     clock_moved = now_ms();
 }
-static void *image_box(const char *name, float x, float y, float w, float h) {
+static void *image_box(const char *path, float x, float y, float w, float h) {
     void *box = create(ImageBox);
     if (!box) return nullptr;
     number(BoxX, box, x);
@@ -186,8 +206,6 @@ static void *image_box(const char *name, float x, float y, float w, float h) {
     number(BoxHeight, box, h);
     int stretch = 1; // of Center, Stretch, AspectInside, AspectOutside, Custom, NinePatch
     call(BoxScale, box, &stretch);
-    char path[96];
-    snprintf(path, sizeof path, "file://%s/screensaver_%s.png", folder, name);
     call(BoxLoad, box, text(path));
     return box;
 }
@@ -229,7 +247,9 @@ static bool draw() {
     began = moved = now_ms();
     answer.boxes = answer.steps = answer.step_us = answer.step_max_us = answer.make_us = answer.draw_count = 0;
     step = MakeBox;
-    void *box = image_box("black", 0, 0, size[0], size[1]);
+    char path[96];
+    snprintf(path, sizeof path, "file://%s/screensaver_black.png", folder);
+    void *box = image_box(path, 0, 0, size[0], size[1]);
     if (!box || !keep(box_handle, box) || broken) return false;
     call(BoxName, box, text("id_screensaver"));
     number(BoxOpacity, box, 0);
@@ -259,7 +279,7 @@ static bool draw() {
         place_clock(label);
         if (broken) return false;
     }
-    moving.start(scene::Theme(wish.theme), size[0], size[1], wish.seed);
+    moving.start(scene::Theme(wish.theme), size[0], size[1], wish.seed, &own);
     answer.make_us = std::uint32_t(now_us() - began * 1000);
     step = AddBox;
     call(Append, root, box);
@@ -269,7 +289,8 @@ static bool draw() {
     step = Drawn;
     return true;
 }
-static float drawn_alpha[scene::kMost], drawn_width[scene::kMost];
+static float drawn_alpha[scene::kMost], drawn_width[scene::kMost], drawn_x[scene::kMost], drawn_y[scene::kMost];
+static std::uint8_t drawn_image[scene::kMost];
 static void move() { // once for each picture on the screen
     const std::uint64_t t = now_us();
     void *box = kept(box_handle), *label = kept(label_handle);
@@ -283,10 +304,13 @@ static void move() { // once for each picture on the screen
         step = MakeSprites;
         for (int i = 0; i < 30 && sprites_made < moving.count; i++) {
             const scene::Sprite &p = moving.s[sprites_made];
-            void *sprite = image_box(scene::image_names[p.image], p.x, p.y, p.w, p.h);
+            char path[96];
+            image_path(path, "file://", p.image);
+            void *sprite = image_box(path, drawn_x[sprites_made] = p.x, drawn_y[sprites_made] = p.y, p.w, p.h);
             if (!sprite || !keep(sprite_handles[sprites_made], sprite)) return;
             number(BoxOpacity, sprite, drawn_alpha[sprites_made] = 0);
             drawn_width[sprites_made] = p.w;
+            drawn_image[sprites_made] = p.image;
             sprites_made++;
             call(Append, box, sprite);
         }
@@ -300,10 +324,15 @@ static void move() { // once for each picture on the screen
         const scene::Sprite &p = moving.s[i];
         if (p.every > 1 && (unsigned(i) + answer.steps) % p.every) continue;
         const float alpha = p.alpha * light, change = alpha - drawn_alpha[i];
+        if (p.changes && p.image != drawn_image[i]) { // the next picture of the user, while its box cannot be seen
+            char path[96];
+            image_path(path, "file://", drawn_image[i] = p.image);
+            call(BoxLoad, kept(sprite_handles[i]), text(path));
+        }
         if (alpha <= 0.004f && drawn_alpha[i] == 0) continue; // not visible: leave it alone
         void *sprite = kept(sprite_handles[i]);
-        number(BoxX, sprite, p.x);
-        number(BoxY, sprite, p.y);
+        if (p.x != drawn_x[i]) number(BoxX, sprite, drawn_x[i] = p.x);
+        if (p.y != drawn_y[i]) number(BoxY, sprite, drawn_y[i] = p.y);
         if (p.resizes && p.w != drawn_width[i]) { drawn_width[i] = p.w; number(BoxWidth, sprite, p.w); number(BoxHeight, sprite, p.h); }
         if (change > 0.006f || change < -0.006f || alpha <= 0.004f) number(BoxOpacity, sprite, drawn_alpha[i] = alpha <= 0.004f ? 0 : alpha);
     }
@@ -457,7 +486,7 @@ extern "C" __attribute__((visibility("default"))) void *elf_main(void *) {
                     original = m.expected;
                     wish = m;
                     answer.missing &= ~(1ull << 63);
-                    if (wish.theme >= scene::ThemeCount || !pictures_there(scene::Theme(wish.theme))) { wish.theme = scene::Clock; answer.missing |= 1ull << 63; if (!wish.clock) wish.clock = 24; }
+                    if (wish.theme == scene::Own ? !own_there(wish.own) : wish.theme >= scene::ThemeCount || !pictures_there(scene::Theme(wish.theme))) { wish.theme = scene::Clock; answer.missing |= 1ull << 63; if (!wish.clock) wish.clock = 24; }
                     answer.failed_step = 0;
                     frames = 0;
                     stop = 0;

@@ -12,7 +12,9 @@ static bool has(const std::string &a, const std::string &b) { return a.find(b) !
 int main(int argc, char **) {
     WSADATA d; WSAStartup(0x202, &d);
     s.title = "PPSA12345"; s.language = DE;
-    if (argc > 1) { printf("%d\n", menu_start(s)); fflush(stdout); Sleep(INFINITE); }
+    if (argc > 1) { // with the themes in build/host/themes, if there are any
+        for (OwnEntry &e : s.own = own_list("build/host/themes")) e.thumb = own_thumb("build/host/themes/" + e.folder);
+        printf("%d\n", menu_start(s)); fflush(stdout); Sleep(INFINITE); }
     check(has(ask("GET /"), "200 OK") && has(ask("GET /"), "const LANGS={") && !has(ask("GET /"), "/*LANGS*/"), "the page with all words");
     for (int i = 1; i < int(scene::ThemeCount); i++) check(has(ask(std::string("GET /theme/") + scene::theme_names[i] + ".jpg"), "image/jpeg"), scene::theme_names[i]);
     check(has(ask("GET /state"), "\"shown\":\"de\"") && has(ask("GET /state"), "\"theme\":\"stars\""), "language of the console");
@@ -30,6 +32,12 @@ int main(int argc, char **) {
     s.tile = HasTile; s.tile_wish = 0; ask("POST /tile/add"); check(!s.tile_wish && has(ask("POST /tile/remove"), "\"tile\":2") && s.tile_wish == 2, "remove it again");
     check(has(ask("GET /icon512.png"), "image/png") && has(tile_json(9320), "\"titleId\":\"SCRV00001\"") && has(tile_json(9320), "Bildschirmschoner"), "icon and description of the tile");
     if (FILE *f = fopen("build/host/param.json", "wb")) { fputs(tile_json(9320).c_str(), f); fclose(f); }
+    s.own = {OwnEntry(), OwnEntry()};
+    s.own[0].folder = "Mein \"Urlaub\""; s.own[0].name = "A \"\\<b>"; s.own[0].key = 0x1a2b; s.own[0].line = 4; s.own[0].thumb = "JPEG"; s.own[1].folder = s.own[1].name = "B"; s.own[1].key = 0x99;
+    check(has(ask("GET /state"), "\"name\":\"A \\\"\\\\<b>\"") && has(ask("GET /own/00001a2b.jpg?77"), "JPEG") && has(ask("GET /own/00001a2c.jpg"), "404"), "themes of the user, with difficult names");
+    check(has(ask("POST /own/00001a2b"), "\"theme\":\"own/00001a2b\"") && s.settings.theme == scene::Own && s.settings.own == s.own[0].folder && has(ask("GET /state"), "\"own_state\":1"), "one of them chosen");
+    check(has(ask("POST /own/00001a2b", ""), "403") && has(ask("POST /own/12345678"), "404") && has(ask("POST /own/00001a2b/x"), "404") && s.own.size() == 2, "nothing for other web sites");
+    check(has(ask("POST /own/00001a2b/remove"), "\"theme\":\"stars\"") && s.own_remove == "Mein \"Urlaub\"" && s.own.size() == 1 && !has(ask("GET /state"), "1a2b"), "removed, stars instead");
     check(has(ask("GET /../secret"), "404") && has(menu_answer(s, "x\r\n\r\n", 9320), "403"), "nonsense");
     int all = 0;
     for (const auto &row : sayings) for (const char *w : row) all += w && *w && !strchr(w, '"') && !strchr(w, '\\');

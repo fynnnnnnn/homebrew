@@ -9,7 +9,7 @@ if [ "${1:-}" = all ] || [ -n "$(find tools/images.py tools/preview.py src/scene
   if [ tools/images.py -nt build/images/done ]; then rm -rf build/images; "$PY" tools/images.py build/images; touch build/images/done; fi
   "$PY" tools/preview.py prepare build/images
   clang++ -std=c++20 -O2 -Wall -Wextra -static host/render.cpp -o build/render.exe
-  for t in 1 2 3 4 5 6; do build/render.exe $t 21 build/images build/preview/$t.raw & done
+  for t in $(seq 12); do build/render.exe $t $([ $t = 8 ] && echo 35.5 || echo 21) build/images build/preview/$t.raw & done
   for j in $(jobs -p); do wait "$j"; done
   "$PY" tools/preview.py finish build/preview
 fi

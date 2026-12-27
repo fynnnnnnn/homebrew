@@ -2,6 +2,7 @@
 // Settings, and the decision when the black screen comes and goes. No console code, so the PC can test it.
 #pragma once
 #include "lang.h"
+#include "own.h"
 #include "scene.h"
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@ struct Settings {
     int theme = scene::Stars, clock = 24, brightness = 100; // clock: 0, 12 or 24
     bool oled = false, videos = false, home = true, quiet = false; // home: also without a game. quiet: no sound meanwhile
     std::string language; // empty: like the console
+    std::string own; // theme scene::Own: its folder
     std::vector<std::string> skip; // title ids
 };
 constexpr int kChanging = 100; // theme: another one each time
@@ -22,7 +24,7 @@ inline std::string trim(const std::string &s) {
     const auto a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
-inline std::string theme_text(int theme) { return theme == kChanging ? "changing" : scene::theme_names[theme]; }
+inline std::string theme_text(const Settings &s) { return s.theme == kChanging ? "changing" : s.theme == scene::Own ? "own/" + s.own : scene::theme_names[s.theme]; }
 inline bool title_id(const std::string &s) {
     if (s.size() != 9) return false;
     for (int i = 0; i < 9; i++) if (i < 4 ? s[i] < 'A' || s[i] > 'Z' : s[i] < '0' || s[i] > '9') return false;
@@ -39,6 +41,12 @@ inline bool set(Settings &s, const std::string &key, std::string value) {
         s.minutes = v > 0 && v < 0.1 ? 0.1 : v;
     } else if (key == "theme") {
         for (int i = 0; i < int(scene::ThemeCount); i++) if (value == scene::theme_names[i]) { s.theme = i; return true; }
+        if (value.rfind("own/", 0) == 0) {
+            if (!own_folder_name(value.substr(4))) return false;
+            s.theme = scene::Own;
+            s.own = value.substr(4);
+            return true;
+        }
         if (value != "changing") return false;
         s.theme = kChanging;
     } else if (key == "clock") {
@@ -98,7 +106,7 @@ inline std::string settings_text(const Settings &s) { // the menu writes this
     const auto yes = [](bool b) { return b ? "yes" : "no"; };
     return "# Screensaver for the PS5. The menu is the easiest way to change this. Changes here count after a few seconds.\n"
            "\n# Starts after this many minutes without input (0 = off, at most 1440)\nminutes = " + std::string(minutes) +
-           "\n\n# clock, stars, snow, rain, fireflies, aurora, embers or changing (a different one each time)\ntheme = " + theme_text(s.theme) +
+           "\n\n# clock, stars, snow, rain, fireflies, aurora, embers, deep_sea, fireworks, blossoms, code, planet, lanterns,\n# changing (a different one each time) or own/ and the name of a folder in /data/screensaver/themes\ntheme = " + theme_text(s) +
            "\n\n# The clock: 24, 12 or no\nclock = " + (s.clock ? std::to_string(s.clock) : "no") +
            "\n\n# 5 to 100 percent\nbrightness = " + std::to_string(s.brightness) +
            "\n\n# Kind to OLED screens: at most half brightness, the clock moves more often, completely black after 20 minutes\noled = " + yes(s.oled) +

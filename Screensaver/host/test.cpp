@@ -30,11 +30,11 @@ long recvfrom(int, void *d, std::size_t, int, sockaddr *, socklen_t *) {
 long sendto(int, const void *d, std::size_t n, int, sockaddr *, int) { std::lock_guard g(lock); memcpy(&from_helper, d, n); return long(n); }
 static std::uint64_t day_ms = 43200000, day_since; // the time of day at day_since
 static void set_time(std::uint64_t ms) { day_since = now_ms(); day_ms = ms; }
-static std::uint32_t want_theme = scene::Clock, want_oled, want_clock = 24, want_quiet;
+static std::uint32_t want_theme = scene::Clock, want_oled, want_clock = 24, want_quiet, want_own;
 static Answer ask(Command c, std::uint64_t at = 0, std::uint64_t expect = 0) {
     static std::uint32_t n;
     Message m{};
-    m.magic = magic; m.build = HELPER_BUILD; m.command = c; m.number = ++n; m.day_seconds = std::uint32_t((day_ms + now_ms() - day_since) / 1000); m.clock = want_clock; m.theme = want_theme; m.oled = want_oled; m.brightness = 100; m.seed = 5; m.quiet = want_quiet; m.slot = at; m.expected = expect;
+    m.magic = magic; m.build = HELPER_BUILD; m.command = c; m.number = ++n; m.day_seconds = std::uint32_t((day_ms + now_ms() - day_since) / 1000); m.clock = want_clock; m.theme = want_theme; m.oled = want_oled; m.own = want_own; m.brightness = 100; m.seed = 5; m.quiet = want_quiet; m.slot = at; m.expected = expect;
     { std::lock_guard g(lock); to_helper.push_back(m); }
     for (int i = 0; i < 200; i++) { wait_ms(5); std::lock_guard g(lock); if (from_helper.number == n) return from_helper; }
     check(false, "the helper answers");
@@ -147,18 +147,18 @@ static void test_themes(int first, int last) {
         wait_ms(1200);
         std::vector<Object *> sprites;
         for (Object *c : children) if (!children.empty() && c->parent == children[0]) sprites.push_back(c);
-        std::map<Object *, float> places;
-        for (Object *c : sprites) places[c] = c->numbers["Y"];
+        std::map<Object *, std::pair<float, float>> places;
+        for (Object *c : sprites) places[c] = {c->numbers["Y"], c->numbers["Opacity"]};
         a = ask(Report);
         ok = ok && a.boxes == sprites.size() && int(a.boxes) == moving.count && !(a.missing >> 63) && children.size() == sprites.size() + (want_clock ? 2 : 1);
         wait_ms(700);
         int moved_ones = 0, visible = 0;
         for (Object *c : sprites) {
             const float o = c->numbers["Opacity"];
-            moved_ones += places[c] != c->numbers["Y"]; visible += o > 0;
+            moved_ones += places[c] != std::pair(c->numbers["Y"], o); visible += o > 0;
             ok = ok && o >= 0 && o <= (want_oled ? 0.5f : 1) && c->numbers["Width"] >= 0 && c->text.find("file://./screensaver_") == 0;
         }
-        ok = ok && moved_ones * 2 > int(sprites.size()) && visible * 5 > int(sprites.size());
+        ok = ok && moved_ones * (want_theme == scene::Fireworks ? 8 : 2) > int(sprites.size()) && visible * (want_theme == scene::Fireworks ? 12 : 5) > int(sprites.size()); // most sparks wait for their turn
         if (want_oled) { began -= 1200000; wait_ms(150); for (Object *c : sprites) ok = ok && c->numbers["Opacity"] == 0; }
         const int before_end = disposed;
         const std::size_t all = children.size();
@@ -168,6 +168,41 @@ static void test_themes(int first, int last) {
         snprintf(what, sizeof what, "%s: %d images, %d of them move, %d visible, all given back", scene::theme_names[want_theme], int(sprites.size()), moved_ones, visible);
         check(ok, what);
     }
+}
+static void test_own(const char *folder) { // the pictures of a user, made by the real code
+    std::string unread;
+    const bool made = own_build(folder, 0xabc, [](const std::string &name, const std::string &data) { FILE *f = fopen(name.c_str(), "wb"); return f && fwrite(data.data(), 1, data.size(), f) == data.size() && !fclose(f); }, unread);
+    check(made, "the theme of a user is made");
+    start_interface();
+    const std::uint64_t at = (std::uint64_t)&scene_table[314], there = (std::uint64_t)on_update;
+    ask(Look);
+    want_theme = scene::Own; want_own = 0xabd; want_clock = 0;
+    ask(Show, at, there); reach(Shown, 1000);
+    check(ask(Report).missing >> 63 && children.size() == 2, "one that is not there: only the clock");
+    ask(Hide); reach(Gone, 500); wait_ms(50);
+    want_own = 0xabc;
+    ask(Show, at, there);
+    check(reach(Shown, 1000) && !(ask(Report).missing >> 63), "it comes");
+    wait_ms(1800);
+    std::vector<Object *> sprites;
+    for (Object *c : children) if (!children.empty() && c->parent == children[0]) sprites.push_back(c);
+    check(int(sprites.size()) == moving.count && moving.count > 912, "pictures, snow and particles");
+    if (sprites.size() < 3) return;
+    const std::string first = sprites[0]->text, second = sprites[1]->text;
+    check(first.find("file://./screensaver_own_00000abc_") == 0 && first != second && sprites[0]->numbers["Opacity"] > 0.9f && sprites[1]->numbers["Opacity"] == 0, "one picture is seen, the next one is waiting");
+    int changes = 0; bool dark = false, flash = false;
+    std::string a = first, b = second;
+    for (int i = 0; i < 640; i++) { // 16 seconds: three changes
+        wait_ms(25);
+        const float up = sprites[1]->numbers["Opacity"], low = sprites[0]->numbers["Opacity"];
+        dark |= up < 0.9f && low < 0.9f && up + low * (1 - up) < 0.9f;
+        if (sprites[0]->text != a) { changes++; flash |= low > 0 && up < 0.99f; a = sprites[0]->text; }
+        if (sprites[1]->text != b) { changes++; flash |= up > 0; b = sprites[1]->text; }
+        want_theme = scene::Own; if (i % 20 == 0) ask(Report);
+    }
+    check(changes >= 2 && changes <= 4 && !dark && !flash, "the pictures change without a dark moment, and only while they cannot be seen");
+    buttons = 0x4000; wait_ms(200); buttons = 0;
+    check(children.empty() && held.empty() && reach(Gone, 500) && scene_table[314] == there && !wrong_thread, "all given back");
 }
 static void test_helper() {
     start_interface();
@@ -290,7 +325,7 @@ static void test_settings() {
     Settings all;
     bool same = true;
     for (int i = 0; i <= int(scene::ThemeCount); i++) {
-        all.theme = i == int(scene::ThemeCount) ? kChanging : i; all.minutes = i * 1.5; all.oled = i & 1; all.videos = i & 2; all.home = i & 1; all.quiet = i & 2; all.clock = i % 3 * 12; all.brightness = 25 + i; all.language = language_codes[i]; all.skip = {"PPSA12345", "CUSA00001"};
+        all.theme = i == int(scene::ThemeCount) ? kChanging : i; all.minutes = i * 1.5; all.oled = i & 1; all.videos = i & 2; all.home = i & 1; all.quiet = i & 2; all.clock = i % 3 * 12; all.brightness = 25 + i; all.language = language_codes[i % LanguageCount]; all.skip = {"PPSA12345", "CUSA00001"};
         const Settings b = parse_settings(settings_text(all));
         same &= b.theme == all.theme && b.minutes == all.minutes && b.oled == all.oled && b.videos == all.videos && b.home == all.home && b.quiet == all.quiet && b.clock == all.clock && b.brightness == all.brightness && b.language == all.language && b.skip == all.skip;
     }
@@ -304,13 +339,13 @@ static void test_settings() {
     // Every theme, written by the settings_text of version 1.1.0
     const char *const german[] = {"uhr", "sterne", "schnee", "regen", "gluehwuermchen", "polarlicht", "glut", "wechselnd"};
     bool taken = true;
-    for (int i = 0; i <= int(scene::ThemeCount); i++) {
+    for (int i = 0; i <= 7; i++) {
         const std::string yes = i & 1 ? "ja" : "nein", no = i & 1 ? "nein" : "ja";
         const Settings b = parse_settings("# Bildschirmschoner für die PS5. Am einfachsten im Menü ändern. Änderungen hier gelten nach ein paar Sekunden.\n\n# Nach so vielen Minuten ohne Eingabe geht er an (0 = aus, höchstens 1440)\nminuten = 1.5\n\n"
             "# uhr, sterne, schnee, regen, gluehwuermchen, polarlicht, glut oder wechselnd\nthema = " + std::string(german[i]) + "\n\n# Uhrzeit: 24, 12 oder nein\nuhr = " + (i & 1 ? "nein" : "12") + "\n\n# 5 bis 100 Prozent\nhelligkeit = 50\n\noled = " + yes +
             "\n\n# Auch im Home-Menü angehen, ohne Spiel\nhome = " + no + "\n\nstumm = " + yes + "\n\nvideos = " + no + "\n\nnicht_bei = PPSA12345, CUSA00001\n\nsprache = pl\n");
         const Settings c = parse_settings(settings_text(b)); // as it is taken over
-        for (const Settings &x : {b, c}) taken &= x.theme == (i == int(scene::ThemeCount) ? kChanging : i) && x.minutes == 1.5 && x.clock == (i & 1 ? 0 : 12) && x.brightness == 50 && x.oled == bool(i & 1) && x.home == !(i & 1) && x.quiet == bool(i & 1) && x.videos == !(i & 1) && x.language == "pl" && x.skip == all.skip;
+        for (const Settings &x : {b, c}) taken &= x.theme == (i == 7 ? kChanging : i) && x.minutes == 1.5 && x.clock == (i & 1 ? 0 : 12) && x.brightness == 50 && x.oled == bool(i & 1) && x.home == !(i & 1) && x.quiet == bool(i & 1) && x.videos == !(i & 1) && x.language == "pl" && x.skip == all.skip;
     }
     check(taken, "the German file of version 1.1.0 is taken over completely");
     const std::string now = settings_text(all);
@@ -342,7 +377,7 @@ static void test_automatic() {
 }
 int main(int argc, char **argv) {
     const std::string part = argc > 1 ? argv[1] : "";
-    if (part == "helper") test_helper(); else if (part == "home") test_home_and_sound(); else if (part == "themes1") test_themes(1, 3); else if (part == "themes2") test_themes(4, 6); else { test_settings(); test_automatic(); }
+    if (part == "helper") test_helper(); else if (part == "home") test_home_and_sound(); else if (part == "themes") test_themes(atoi(argv[2]), atoi(argv[3])); else if (part == "own") test_own(argv[2]); else { test_settings(); test_automatic(); }
     printf("%s\n", bad ? "FAILED" : "PASSED");
     fflush(stdout);
     _Exit(bad ? 1 : 0);

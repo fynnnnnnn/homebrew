@@ -22,14 +22,27 @@ static void sock_close(int fd) { close(fd); }
 static void limit(int fd) { timeval t{}; t.tv_sec = 3; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t); }
 #endif
 
-static std::string state_json(const Shared &s) { // all texts in it are from fixed lists or checked title ids
+static std::string quoted(const std::string &s) { // valid UTF-8 without control characters, see own.cpp
+    std::string o = "\"";
+    for (char c : s) { if (c == '"' || c == '\\') o += '\\'; o += c; }
+    return o + '"';
+}
+static std::string key_text(std::uint32_t key) { char t[12]; snprintf(t, sizeof t, "%08x", (unsigned)key); return t; }
+static const OwnEntry *find_own(const Shared &s, const std::string &key) { for (const auto &e : s.own) if (key_text(e.key) == key) return &e; return nullptr; }
+static std::string state_json(const Shared &s) { // the other texts in it are from fixed lists or checked title ids
     const Settings &o = s.settings;
     bool skipped = false;
     for (const auto &id : o.skip) skipped |= id == s.title;
     char minutes[32];
     snprintf(minutes, sizeof minutes, "%g", o.minutes);
     const auto yes = [](bool b) { return std::string(b ? "true" : "false"); };
-    return "{\"minutes\":" + std::string(minutes) + ",\"theme\":\"" + theme_text(o.theme) + "\",\"clock\":" + std::to_string(o.clock) + ",\"brightness\":" + std::to_string(o.brightness) + ",\"oled\":" + yes(o.oled) +
+    std::string own, chosen;
+    for (const OwnEntry &e : s.own) {
+        const bool on = o.theme == scene::Own && o.own == e.folder;
+        own += (own.empty() ? "" : ",") + ("{\"key\":\"" + key_text(e.key)) + "\",\"name\":" + quoted(e.name) + ",\"line\":" + std::to_string(e.line) + ",\"version\":" + std::to_string(e.version) + ",\"unread\":" + quoted(on ? s.own_unread : "") + "}";
+        if (on) chosen = key_text(e.key);
+    }
+    return "{\"minutes\":" + std::string(minutes) + ",\"theme\":\"" + (o.theme == scene::Own ? "own/" + chosen : theme_text(o)) + "\",\"own\":[" + own + "],\"own_state\":" + std::to_string(o.theme == scene::Own ? s.own_state : 0) + ",\"clock\":" + std::to_string(o.clock) + ",\"brightness\":" + std::to_string(o.brightness) + ",\"oled\":" + yes(o.oled) +
            ",\"videos\":" + yes(o.videos) + ",\"home\":" + yes(o.home) + ",\"quiet\":" + yes(o.quiet) + ",\"language\":\"" + o.language + "\",\"shown\":\"" + language_codes[s.spoken()] + "\",\"title\":\"" + (title_id(s.title) ? s.title : "") + "\",\"skipped\":" + yes(skipped) + ",\"tile\":" + std::to_string(s.tile) + "}";
 }
 static std::string answer(const char *status, const char *type, const std::string &body, const char *cache = "no-store") {
@@ -60,6 +73,10 @@ std::string menu_answer(Shared &shared, const std::string &head, int port) {
     path = path.substr(0, path.find('?'));
     if (method == "GET") {
         if (path == "/state") { std::lock_guard g(shared.lock); return answer("200 OK", "application/json", state_json(shared)); }
+        if (path.size() == 17 && path.rfind("/own/", 0) == 0 && path.substr(13) == ".jpg") {
+            std::lock_guard g(shared.lock);
+            if (const OwnEntry *e = find_own(shared, path.substr(5, 8))) return answer("200 OK", "image/jpeg", e->thumb);
+        }
         for (unsigned i = 0; i < web_asset_count; i++) {
             const Asset &w = web_assets[i];
             if (path == w.name && path == "/") { std::lock_guard g(shared.lock); shared.opened++; }
@@ -71,6 +88,14 @@ std::string menu_answer(Shared &shared, const std::string &head, int port) {
     if (method != "POST" || header(head, "x-screensaver") != "1") return answer("403 Forbidden", "text/plain", "");
     std::lock_guard g(shared.lock);
     if (path == "/preview") { shared.preview = true; return answer("200 OK", "application/json", state_json(shared)); }
+    if (path.rfind("/own/", 0) == 0) {
+        const OwnEntry *e = find_own(shared, path.substr(5, 8));
+        if (!e || (path.size() != 13 && path.substr(13) != "/remove")) return answer("404 Not Found", "text/plain", "");
+        if (path.size() == 13) { shared.settings.theme = scene::Own; shared.settings.own = e->folder; shared.own_state = Shared::OwnWorking; shared.own_unread.clear(); }
+        else { shared.own_remove = e->folder; if (shared.settings.theme == scene::Own && shared.settings.own == e->folder) shared.settings.theme = scene::Stars; shared.own.erase(shared.own.begin() + (e - shared.own.data())); }
+        shared.changed = true;
+        return answer("200 OK", "application/json", state_json(shared));
+    }
     if (path == "/tile/add" || path == "/tile/remove") {
         const bool add = path == "/tile/add";
         if (shared.tile != TileBusy && add != (shared.tile == HasTile)) { shared.tile = TileBusy; shared.tile_wish = add ? 1 : 2; }
