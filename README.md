@@ -31,6 +31,21 @@ isn't.
 
 More about each firmware: [YT Music](Youtube%20Music/README.md#firmware), [Screensaver](Screensaver/README.md#requirements)
 
+## Releases & Downloads
+
+Payload Manager downloads the right file by itself. To send a file yourself, or to read what is new, see the
+[Releases page](https://github.com/fynnnnnnn/homebrew/releases). Every version has its own page there, with the `.elf` and its
+checksum in `SHA256SUMS`.
+
+<!-- releases -->
+| Payload | Newest version | Download | All versions |
+|---|---|---|---|
+| Screensaver | [v1.1.0](https://github.com/fynnnnnnn/homebrew/releases/tag/screensaver-v1.1.0) | [`screensaver_v1.1.0.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/screensaver-v1.1.0/screensaver_v1.1.0.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=%22Screensaver%22) |
+| YT Music | [v1.6.3](https://github.com/fynnnnnnn/homebrew/releases/tag/ytmusic-v1.6.3) | [`ytmusic_v1.6.3.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/ytmusic-v1.6.3/ytmusic_v1.6.3.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=%22YT+Music%22) |
+<!-- /releases -->
+
+GitHub marks only one release of the whole repository as "Latest". The newest version of each payload is in this table.
+
 ## Safety
 
 - Every download has a SHA-256 checksum in `payloads.json`, and Payload Manager refuses a file that does not match.

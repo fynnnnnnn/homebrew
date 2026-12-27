@@ -2,7 +2,7 @@
 /_toolchain/
 build/
 __pycache__/
-# The payloads themselves are in the "payloads" release
+# The payloads themselves are in the releases, one per version
 /dist/
 *.elf
 # Never publish: sign-ins, keys, console data and Sony files
