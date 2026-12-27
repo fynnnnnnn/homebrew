@@ -27,7 +27,7 @@
 
 namespace {
 constexpr int kHttpPort = 9301, kControlPort = 9318; // control only over 127.0.0.1
-constexpr const char *kVersion = "1.6.0";
+constexpr const char *kVersion = "1.6.1";
 #ifdef VI_YTM_HOST
 const std::string kData = "ytmusic-data";
 #else
@@ -109,15 +109,22 @@ std::string query(const std::string &path, const std::string &name, size_t most)
     return {};
 }
 // Puts a list into the queue, from index on. If it is still loading, the rest follows.
-bool play_list(const std::string &id, size_t index, bool shuffled) {
+// clicked: the song the page showed at index. The list may have changed since, so this song counts, not the number.
+bool play_list(const std::string &id, size_t index, bool shuffled, const Track &clicked) {
     ListState st;
     if (id.empty()) return false;
     for (int i = 0; i < 80; i++) { // started directly, without opening its page: wait for the first songs
         if (!list_state(id, st)) list_json(id, 0, false);
-        else if (st.tracks.size() > index || st.done) break;
+        else if (st.done || (st.tracks.size() > index && (clicked.id.empty() || st.tracks[index].id == clicked.id))) break;
         wait_ms(150);
     }
     if (st.tracks.empty()) return false;
+    if (!clicked.id.empty() && (index >= st.tracks.size() || st.tracks[index].id != clicked.id)) {
+        const auto it = std::find_if(st.tracks.begin(), st.tracks.end(), [&](const Track &t) { return t.id == clicked.id; });
+        index = std::min(index, st.tracks.size());
+        if (it != st.tracks.end()) index = size_t(it - st.tracks.begin());
+        else st.tracks.insert(st.tracks.begin() + long(index), clicked); // no longer in the list
+    }
     const unsigned token = player::play(st.tracks, st.title, index, shuffled);
     if (!st.done) std::thread([id, token] {
         ListState s;
@@ -219,7 +226,8 @@ void post(int fd, const std::string &path, const std::string &body, bool console
         yyjson_doc_free(d);
         return reply(fd, 200, kJson, std::string("{\"ok\":") + (added ? "true" : "false") + ",\"error\":" + json_quote(error) + "}");
     }
-    else if (path == "/api/playlist") ok = play_list(source_id(field(r, "id", 160), "list"), size_t(std::max(0, int(yyjson_get_int(yyjson_obj_get(r, "index"))))), yyjson_get_bool(yyjson_obj_get(r, "shuffle")));
+    else if (path == "/api/playlist") ok = play_list(source_id(field(r, "id", 160), "list"), size_t(std::max(0, int(yyjson_get_int(yyjson_obj_get(r, "index"))))), yyjson_get_bool(yyjson_obj_get(r, "shuffle")),
+        Track{source_id(field(r, "song", 32), "v"), field(r, "title", 200), field(r, "artist", 200), field(r, "length", 12)});
     else if (path == "/api/card") { ok = send_card(L("Musik auswählen und steuern", "Choose and control your music")); }
     else if (path == "/api/play") {
         const Track t{source_id(field(r, "id", 32), "v"), field(r, "title", 200), field(r, "artist", 200), field(r, "length", 12)};

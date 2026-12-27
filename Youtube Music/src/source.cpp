@@ -74,9 +74,12 @@ static const size_t kSongMax=160u*1024*1024,kSongGood=48u*1024*1024;
    after it follow (a window, below). The fetcher thread stops once the song is
    no longer held by anyone (skipped, replaced). */
 static const size_t kPiece=1024*1024;
+/* How long a failed transfer is worth another try: no connection (or it broke off) 10 min, YouTube in trouble 10 s */
+static const int kNoConnection=600,kTrouble=10;
+static int retry_for(bool broke_off,long status){return broke_off?kNoConnection:status==429||status>=500?kTrouble:0;}
 struct Remote{
  std::string url,id;int itag=0;int64_t size=0;std::mutex m;std::condition_variable cv;
- std::vector<std::vector<unsigned char>> piece;size_t want=0;bool failed=false;
+ std::vector<std::vector<unsigned char>> piece;size_t want=0;bool failed=false;int retry=0;
 };
 int64_t remote_size(Remote &r){return r.size;}
 static size_t into_vec(char *p,size_t a,size_t b,void *o){auto&v=*(std::vector<unsigned char>*)o;size_t n=a*b;if(v.size()+n>kPiece+65536)return 0;v.insert(v.end(),p,p+n);return n;}
@@ -119,23 +122,28 @@ static void fetcher(std::shared_ptr<Remote> r){
   if(!fetch_piece(r->url,r->size,k,v,status)){
    if(status==403&&fresh<3){fresh++;std::string u=fresh_url(r->id,r->itag,r->size);yt::log::line("stream: piece %zu http 403: %s",k,u.empty()?"no fresh link":"fresh link");if(!u.empty()){r->url=u;continue;}}
    if(++fails<4){std::this_thread::sleep_for(std::chrono::milliseconds(500*fails));continue;}
-   yt::log::line("stream: piece %zu failed (http %ld)",k,status);std::lock_guard<std::mutex> l(r->m);r->failed=true;r->cv.notify_all();return;}
+   yt::log::line("stream: piece %zu failed (http %ld)",k,status);std::lock_guard<std::mutex> l(r->m);r->failed=true;r->retry=retry_for(status==0||status==206,status);r->cv.notify_all();return;}
   fails=0;std::lock_guard<std::mutex> l(r->m);r->piece[k]=std::move(v);held++;
   while(held>kKeep){size_t away=n,dist=0;for(size_t i=1;i<n;i++)if(!r->piece[i].empty()&&!(i>=r->want&&i<r->want+kAhead)){size_t d=i>r->want?i-r->want:r->want-i;if(d>=dist){dist=d;away=i;}}
    if(away==n)break;std::vector<unsigned char>().swap(r->piece[away]);held--;}   /* piece 0 (the header) stays */
   r->cv.notify_all();
  }
 }
-int remote_read(Remote &r,int64_t pos,uint8_t *out,int n){
+int remote_retry(Remote &r){std::lock_guard<std::mutex> l(r.m);return r.retry;}
+int remote_read(Remote &r,int64_t pos,uint8_t *out,int n,const std::function<bool()> &stop){
  if(pos>=r.size)return 0;size_t k=(size_t)pos/kPiece;std::unique_lock<std::mutex> l(r.m);
  if(r.want!=k){r.want=k;r.cv.notify_all();}
- if(r.piece[k].empty()&&(!r.cv.wait_for(l,std::chrono::seconds(45),[&]{return !r.piece[k].empty()||r.failed;})||r.piece[k].empty()))return -1;
+ const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(45);
+ while(r.piece[k].empty()){   /* in short steps: a skipped song must not hold up the next one */
+  if(r.failed||stop())return -1;
+  if(std::chrono::steady_clock::now()>until){r.retry=kNoConnection;return -1;}
+  r.cv.wait_for(l,std::chrono::milliseconds(50));}
  size_t off=(size_t)pos%kPiece,m=std::min((size_t)n,r.piece[k].size()-off);memcpy(out,r.piece[k].data()+off,m);return (int)m;
 }
 /* the first piece decides whether the link works (a 403 tries the next format / answer, like a whole download) */
 static bool stream_format(Song &song,const std::string &url,const yt::Format &f,const yt::VideoInfo &v,const Track &track,long &status,std::string &error){
  auto r=std::make_shared<Remote>();r->url=url;r->id=track.id;r->itag=f.itag;r->size=f.content_length;r->piece.resize((size_t)((f.content_length+(long long)kPiece-1)/(long long)kPiece));
- if(!fetch_piece(url,r->size,0,r->piece[0],status)){yt::log::line("stream client=%s itag=%d http=%ld: first piece failed",v.client.c_str(),f.itag,status);error="YouTube audio HTTP "+std::to_string(status);return false;}
+ if(!fetch_piece(url,r->size,0,r->piece[0],status)){yt::log::line("stream client=%s itag=%d http=%ld: first piece failed",v.client.c_str(),f.itag,status);song.retry=retry_for(status==0||status==206,status);error="YouTube audio HTTP "+std::to_string(status);return false;}
  yt::log::line("stream client=%s itag=%d size=%lld (%zu pieces)",v.client.c_str(),f.itag,f.content_length,r->piece.size());
  song.bytes.clear();song.remote=r;std::thread(fetcher,r).detach();return true;
 }
@@ -164,6 +172,7 @@ static bool fetch_format(Song &song,const std::string &url,const yt::Format &f,c
  }
  yt::log::line("audio client=%s itag=%d http=%ld bytes=%zu complete=%d result=%d",v.client.c_str(),f.itag,status,song.bytes.size(),complete,(int)rc);
  if(complete&&rc==CURLE_OK&&!song.bytes.empty())return true;
+ song.retry=retry_for(rc!=CURLE_OK&&rc!=CURLE_WRITE_ERROR&&rc!=CURLE_ABORTED_BY_CALLBACK,status);   /* those two: too large, or skipped */
  error="YouTube audio HTTP "+std::to_string(status)+" / "+curl_easy_strerror(rc);return false;
 }
 static std::vector<yt::Format> pick_formats(const yt::VideoInfo &v){
@@ -179,17 +188,17 @@ Song source_song(const Track &track,const std::atomic<unsigned> &generation,unsi
  Song song;song.track=track;std::string error;
  for(int pass=0;pass<3;pass++){
   if(generation.load()!=expected)return song;
-  yt::InnerTube y;y.set_timeout(8);std::vector<yt::VideoInfo> variants;std::string perr;
+  yt::InnerTube y;y.set_timeout(8);y.set_stop([&]{return generation.load()!=expected;});std::vector<yt::VideoInfo> variants;std::string perr;
   if(pass==0)y.set_first_answer(true);
   if(pass==2){std::string token=account_token();bool age=error.find("age")!=std::string::npos||error.find("edad")!=std::string::npos||error.find("Sign in")!=std::string::npos;
    if(token.empty()||!age)break;y.set_access_token(token);yt::log::line("song: trying through the account (%s)",error.c_str());}
-  if(!y.player_variants(track.id,&variants,&perr)){error=perr;if(pass==0)continue;if(pass==1)continue;break;}
+  if(!y.player_variants(track.id,&variants,&perr)){error=perr;song.retry=y.trouble()==2?kNoConnection:y.trouble()?kTrouble:0;if(y.trouble()==2)break;continue;}
   for(auto&v:variants){if(generation.load()!=expected)return song;
    yt::Descrambler decipher;
    for(auto&f:pick_formats(v)){if(generation.load()!=expected)return song;std::string url=f.url;
     if(f.ciphered){if(!decipher.ready()&&!decipher.prepare(v.player_js_url,&error))continue;url=decipher.descramble(f.cipher_url,f.cipher_s,f.cipher_sp,&error);if(url.empty())continue;}
     long status=0;
-    if(f.content_length>kStreamFrom?stream_format(song,url,f,v,track,status,error):fetch_format(song,url,f,v,track,generation,expected,status,error)){if(!v.title.empty())song.track.title=v.title;if(song.track.artist.empty())song.track.artist=artist_name(v.author);song.length_s=v.length_s;return song;}
+    if(f.content_length>kStreamFrom?stream_format(song,url,f,v,track,status,error):fetch_format(song,url,f,v,track,generation,expected,status,error)){if(!v.title.empty())song.track.title=v.title;if(song.track.artist.empty())song.track.artist=artist_name(v.author);song.length_s=v.length_s;song.retry=0;return song;}
     if(status==403)break;                                    /* this answer's links are refused: the next answer / pass */
    }
   }

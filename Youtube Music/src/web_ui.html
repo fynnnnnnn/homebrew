@@ -229,7 +229,7 @@ const act=(action,value)=>post("/api/action",{action,value:value|0});
 function soon(id,title,artist){if(!S)return;S={...S,id,title,artist,pos:0,len:0,paused:false,starting:true};posAt=Date.now();bar();}
 async function start_(sent){if(!await sent){lost=true;bar();}}
 const add=(t,where)=>{if(where==="now")soon(t.id,t.title,t.sub||"");const sent=post("/api/play",{id:t.id,title:t.title,artist:t.sub||"",length:t.len||"",where});if(where==="now")start_(sent);else sent.then(ok=>toast(ok?(where==="next"?T.nextup:T.added):T.failed));return sent;};
-const playList=(id,index,t,shuffle)=>{if(t)soon(t[0],t[1],t[2]);start_(post("/api/playlist",{id,index,shuffle}));};
+const playList=(id,index,t,shuffle)=>{if(t)soon(t[0],t[1],t[2]);start_(post("/api/playlist",{id,index,shuffle,...(t&&{song:t[0],title:t[1],artist:t[2],length:t[3]})}));};
 
 /* ---- Navigation: every view has an address, so Circle / Back returns to the previous one ---- */
 const go=(...p)=>{const h="#"+p.map(x=>enc(x||"")).join("/");if(location.hash===h)render();else location.hash=h;};
@@ -307,6 +307,7 @@ function sheet(head,sub,items){const s=$("sheet"),from=document.activeElement,cl
   s.onclick=e=>{if(e.target===s)close();};s.onkeydown=e=>{if(e.key==="Escape")close();};s.close_=close;s.setAttribute("aria-label",head);
   s.replaceChildren(el("div",null,el("h2",null,head),el("p",{cls:"a"},sub),el("div",{cls:"in"},...(items.length?items.map(p=>el("div",{cls:"row"},line(p.title,()=>{close();p.on();},pic(p.thumb,60),p.title,[p.sub||""]))):[note(T.none)]))));
   s.hidden=false;const f=s.querySelector("button");if(f)f.focus({preventScroll:true});}
+const like=()=>{const p=pages.get("list:LM");if(p)p.at=0;act("like");};
 function choose(t){const pick=async p=>{try{const r=await fetch("/api/addto",{method:"POST",headers:{"Content-Type":"application/json","X-YTMusic":"1"},body:JSON.stringify({list:p.id,id:t.id})}),j=await r.json();if(j.ok)pages.delete("list:"+p.id);toast(j.ok?T.saved+" "+p.title:j.error||T.failed);}catch(e){toast(T.failed);}};
   sheet(T.pick,t.title,(mine_||[]).filter(p=>p.id!=="LM").map(p=>({title:p.title,sub:p.sub,thumb:p.thumb,on:()=>pick(p)})));}
 const note=(text,retry)=>el("div",{cls:"empty"},el("p",null,text),retry?el("button",{cls:"soft",on:retry},T.retry):null);
@@ -338,10 +339,14 @@ async function list(mine,id){
         tracks.length?el("div",{cls:"acts"},el("button",{cls:"solid",on:()=>playList(id,0,tracks[0])},svg("play"),T.play),el("button",{cls:"soft",on:()=>playList(id,0,null,true)},svg("shuffle"),T.shuffle)):"");}
     $("count").textContent=tracks.length?tracks.length+(p.done?" ":"+ ")+T.count:"";
     if(p.done&&!tracks.length)body.replaceChildren(note(p.error||T.none,()=>{pages.delete("list:"+id);get("/api/list?id="+enc(id)+"&reload=1").then(()=>render());}));else body.refresh();};
-  if(p){tracks.push(...p.tracks);draw();restore();return;}
+  /* A list seen before shows at once; when that was a while ago, the PS5 is asked whether it has changed */
+  if(p){tracks.push(...p.tracks);draw();restore();if(Date.now()-p.at<120000)return;p.at=Date.now();
+    try{const now=[];let n;for(;;){n=await get("/api/list?id="+enc(id)+"&from="+now.length);now.push(...n.tracks);if(n.done)break;await new Promise(r=>setTimeout(r,500));if(mine!==serial){p.at=0;return;}}
+      if(!now.length)return;const same=now.length===tracks.length&&now.every((t,i)=>t[0]===tracks[i][0]);p={...n,tracks:now,at:Date.now()};pages.set("list:"+id,p);
+      if(mine===serial&&!same){tracks.splice(0,tracks.length,...now);draw();body.reset();}}catch(e){p.at=0;}return;}
   const bones=skelRows(12);head.replaceChildren(el("div",{cls:"skel"},el("span",{cls:"pic"}),bone("75%",22,"0 auto 12px"),bone("45%",12,"0 auto")));body.append(bones);
   try{for(;;){const n=await get("/api/list?id="+enc(id)+"&from="+tracks.length);if(mine!==serial)return;tracks.push(...n.tracks);p=n;if(tracks.length||p.done)bones.remove();if(tracks.length||p.done)draw();if(p.done)break;await new Promise(r=>setTimeout(r,350));if(mine!==serial)return;}
-    if(tracks.length)pages.set("list:"+id,{...p,tracks});restore();}catch(e){if(mine===serial)fill(note(T.failed,()=>render()));}}
+    if(tracks.length)pages.set("list:"+id,{...p,tracks,at:Date.now()});restore();}catch(e){if(mine===serial)fill(note(T.failed,()=>render()));}}
 let queueBox=null;
 async function loadQueue(){if(!S||queue.rev===S.rev)return;try{queue=await get("/api/queue");}catch(e){return;}if(where()[0]==="queue")render();}
 function showQueue(){const tracks=queue.tracks;if(queue.rev<0)return fill(skelRows(12));if(!tracks.length)return fill(note(T.empty));
@@ -350,7 +355,7 @@ function showQueue(){const tracks=queue.tracks;if(queue.rev<0)return fill(skelRo
   if(!queueBox&&S&&S.index>5)view_.scrollTop=box.offsetTop+S.index*ROW-200;queueBox=box;}
 function playing(){const i=$("playing");if(!i||!S)return;const key=[S.id,S.shuffle,S.repeat].join();if(i.dataset.key===key)return;i.dataset.key=key;const song={id:S.id,title:S.title,sub:S.artist};
   const b=(n,on,lit)=>ib(n,on,lit?"on":"");i.replaceChildren(pic(S.id?thumb(S.id):"",400),el("h1",null,S.title||T.idle),el("div",{cls:"a"},...byline(S.id,S.artist)),
-    S.id?el("div",{cls:"acts"},b("like",()=>act("like")),signed()?b("addto",()=>choose(song)):"",b("shuffle",()=>act("shuffle",S.shuffle?0:1),S.shuffle),b("repeat",()=>act("repeat",(S.repeat+1)%3),S.repeat>0)):"");}
+    S.id?el("div",{cls:"acts"},b("like",like),signed()?b("addto",()=>choose(song)):"",b("shuffle",()=>act("shuffle",S.shuffle?0:1),S.shuffle),b("repeat",()=>act("repeat",(S.repeat+1)%3),S.repeat>0)):"");}
 const setting=(name,sub,right)=>el("div",{cls:"set"},el("span",null,name,el("small",null,sub||"")),right);
 function toggle(name,sub,on,key){const b=el("input",{type:"checkbox","aria-label":name});b.checked=on;b.onchange=()=>act(key,b.checked?1:0);return setting(name,sub,b);}
 function account(){const a=S?S.account:{};if(a.signed_in)return setting(T.account,a.state,el("button",{cls:"soft",on:()=>post("/api/logout")},T.logout));
@@ -397,7 +402,7 @@ async function poll(){if(polling){again=true;return;}polling=true;do{again=false
 
 $("f").prepend(svg("search"));$("logo").innerHTML='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#f03"/><circle cx="12" cy="12" r="6.600" fill="none" stroke="#fff" stroke-width="1.200"/><path d="M10 8.700v6.600l5.400-3.300z" fill="#fff"/></svg>Music';
 for(const[id,n]of[["prev","prev"],["next","next"],["like","like"],["rep","repeat"],["shuf","shuffle"],["qview","queue"],["addto","addto"]])$(id).append(svg(n));
-$("prev").onclick=()=>act("prev");$("next").onclick=()=>act("next");$("like").onclick=()=>act("like");$("addto").onclick=()=>S&&S.id&&choose({id:S.id,title:S.title,sub:S.artist});$("qview").onclick=$("nowhit").onclick=()=>go("queue");$("play").onclick=()=>{if(!S)return;const a=S.paused?"resume":"pause";S={...S,paused:!S.paused};bar();act(a);};
+$("prev").onclick=()=>act("prev");$("next").onclick=()=>act("next");$("like").onclick=like;$("addto").onclick=()=>S&&S.id&&choose({id:S.id,title:S.title,sub:S.artist});$("qview").onclick=$("nowhit").onclick=()=>go("queue");$("play").onclick=()=>{if(!S)return;const a=S.paused?"resume":"pause";S={...S,paused:!S.paused};bar();act(a);};
 $("shuf").onclick=()=>S&&act("shuffle",S.shuffle?0:1);$("rep").onclick=()=>S&&act("repeat",(S.repeat+1)%3);
 $("seek").oninput=()=>{seekDrag=true;level($("seek"));put($("time"),mmss($("seek").value)+" / "+mmss(S?S.len:0));};$("seek").onchange=async()=>{await act("seek",$("seek").value);seekDrag=false;};
 /* Volume: dragging, the mouse wheel, or the arrow keys while the pointer is on the slider (1 % per press).

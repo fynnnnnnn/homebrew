@@ -257,6 +257,11 @@ static bool adopt() {
     return true;
 }
 
+// The host this worker belongs to is alive. After a long pause of the whole console (rest mode) it can look dead at first.
+static bool host_alive(Heartbeat& h) {
+    return read_file(worker_dir, "heartbeat.bin", h) && h.token == request.token && now_ms() <= h.at_ms + 3000;
+}
+
 extern "C" __attribute__((visibility("default"))) void* elf_main(void*) {
     if (!read_file(worker_dir, "request.bin", request) || request.magic != magic) {
         note("REFUSED no request");
@@ -280,12 +285,15 @@ extern "C" __attribute__((visibility("default"))) void* elf_main(void*) {
             Heartbeat h;
             // ponytail: a hiccup (busy console, a failed read) must not kill the audio for good:
             // only 10 s without a fresh heartbeat means the host is gone.
-            if (read_file(worker_dir, "heartbeat.bin", h) && h.token == request.token && now <= h.at_ms + 3000) seen = now;
+            if (host_alive(h)) seen = now;
             else if (h.token != request.token && adopt()) { seen = now; frames = 0; published = 0; }
             else if (now - seen > 10000) {
                 stop_all();
                 note("HOST gone; idle");
-                while (!adopt()) usleep(250000); // stay mapped (ShellUI may still call back into this code) and wait
+                // stay mapped (ShellUI may still call back into this code) and wait for the next host, or the same one again
+                bool back = false;
+                while (!adopt() && !(back = host_alive(h))) usleep(250000);
+                if (back) note("HOST back"); // it asks for its output again as soon as sending fails
                 seen = now_ms(); frames = 0; published = 0;
                 continue;
             }

@@ -11,6 +11,7 @@
 
 #include "yt/types.hpp"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -43,6 +44,11 @@ class InnerTube
     // vi-ytm: stop the player_variants walk at the first client that answers, starting with the client that answered
     // last time (the others were asked on every song and refused: 4 wasted requests a song). Off = every client.
     void set_first_answer(bool on);
+    // YT Music: asked between two clients; true ends player_variants early (the song was skipped).
+    void set_stop(std::function<bool()> stop);
+    // YT Music: why the last player_variants failed. 2 = YouTube was never reached, 1 = it was, but is in
+    // trouble (429 or 5xx), 0 = an answer about this video.
+    int trouble() const;
     bool playlist(const std::string &id, FeedPage *page, const std::string &continuation = {});
     bool related(const std::string &video_id, FeedPage *page);
     // vi-ytm: "like" a video with the signed-in account (TV client, bearer token). False when signed out or refused.

@@ -36,6 +36,8 @@ std::string list_name, error, dir;
 Said state;
 bool starting = false; // a song was chosen and its sound is not there yet
 double length_s = 0;
+bool radio_busy = false; // similar songs are being fetched
+std::string radio_none; // the song (and queue) for which YouTube knew nothing new
 std::string seek_id; // the song that should start at a certain position
 unsigned long long seek_frames = 0;
 std::mt19937 rng{std::random_device{}()};
@@ -159,15 +161,15 @@ void restore() {
     state = queue.empty() ? Said{"Bereit", "Ready"} : Said{"Pausiert", "Paused"};
 }
 
-bool decode_song(Song &song, const PcmSink &sink, std::string &why, double start_s, double *at) {
+bool decode_song(Song &song, const PcmSink &sink, std::string &why, double start_s, double *at, const std::function<bool()> &stop) {
     if (song.remote) {
         auto r = song.remote;
-        return decode_audio(remote_size(*r), [r](int64_t p, uint8_t *o, int n) { return remote_read(*r, p, o, n); }, sink, why, start_s, at);
+        return decode_audio(remote_size(*r), [r, &stop](int64_t p, uint8_t *o, int n) { return remote_read(*r, p, o, n, stop); }, sink, why, start_s, at);
     }
     return decode_audio(song.bytes, sink, why, start_s, at);
 }
 
-// The next song, fetched ahead
+// Fetches a song in the background: the next one ahead of time, or the current one while the player stays free to react
 struct Ahead {
     std::future<Song> song;
     std::string id;
@@ -179,10 +181,15 @@ struct Ahead {
         cancel = std::make_shared<std::atomic<unsigned>>(0);
         song = std::async(std::launch::async, [t, c = cancel] { return source_song(t, *c, 0); });
     }
-    Song take(const Track &t) {
-        if (!song.valid()) return {};
-        if (id != t.id) { drop(); return {}; }
-        return song.get();
+    bool has(const Track &t) const { return song.valid() && id == t.id; }
+    // false = the player has to do something else. The fetch goes on: after seeking, the same song is wanted again.
+    bool load(const Track &t, unsigned epoch, Song &out) {
+        for (bool early = has(t);; early = false) {
+            fetch(t);
+            while (song.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) if (generation.load() != epoch) return false;
+            out = song.get();
+            if (out.ready() || !early) return true; // fetched ahead and failed: that was a while ago, so ask again
+        }
     }
     void drop() { // don't wait for it: the request can take seconds
         if (!song.valid()) return;
@@ -191,17 +198,21 @@ struct Ahead {
     }
 };
 
-void add_related(const Track &track, unsigned epoch) { // endless radio: the last song is playing, add similar ones
+bool plays_last() { size_t to; return endless && repeat == off && current < queue.size() && !neighbour(+1, false, to); } // under m
+std::string radio_key(const Track &t) { return t.id + " " + std::to_string(queue_rev); }
+void add_related(const Track &track) { // endless radio: the last song is playing, add similar ones
     std::vector<Track> more = catalog_radio(track.id);
     if (more.empty()) more = source_related(track.id, false);
     size_t added = 0;
     {
         std::lock_guard<std::mutex> l(m);
-        if (generation.load() != epoch) return;
+        radio_busy = false;
+        if (!plays_last() || queue[current].id != track.id) return; // seeking is fine, another song is not
         std::set<std::string> have;
         for (auto &t : queue) have.insert(t.id);
         for (auto &t : more) if (queue.size() < kQueueMax && have.insert(t.id).second) { queue.push_back(t); if (shuffle) order.push_back(queue.size() - 1); added++; }
         if (added) queue_rev++;
+        else if (!more.empty()) radio_none = radio_key(track); // without an answer it is tried again
     }
     yt::log::line("endless: %zu songs added", added);
     if (added) save(true);
@@ -210,9 +221,23 @@ void add_related(const Track &track, unsigned epoch) { // endless radio: the las
 void run() {
     Ahead ahead;
     Song kept; // played last: seeking and repeating without another download
-    std::string related_done;
     auto idle_since = std::chrono::steady_clock::now();
     bool is_idle = false;
+    int tries = 0; // of the same song, while there is no connection
+    std::chrono::steady_clock::time_point tries_since;
+    // At the start of a song and every ten seconds, because the queue can change: have the next song ready, or find more
+    const auto look_ahead = [&] {
+        Track next, last;
+        {
+            std::lock_guard<std::mutex> l(m);
+            size_t to = 0;
+            if (current >= queue.size()) return;
+            if (neighbour(+1, repeat == all, to)) { if (to != current) next = queue[to]; }
+            else if (plays_last() && !radio_busy && radio_none != radio_key(queue[current])) { last = queue[current]; radio_busy = true; }
+        }
+        if (!next.id.empty()) ahead.fetch(next);
+        if (!last.id.empty()) std::thread(add_related, last).detach();
+    };
     for (;;) {
         if (flush_wanted.exchange(false)) audio_flush();
         const unsigned epoch = generation.load();
@@ -225,6 +250,7 @@ void run() {
                 state = Said{"Wird geladen", "Loading"}; starting = true; }
         }
         if (track.id.empty()) {
+            tries = 0;
             if (!is_idle && std::chrono::steady_clock::now() - idle_since > std::chrono::seconds(20)) { audio_idle(); is_idle = true; }
             wait_ms(50);
             continue;
@@ -232,16 +258,15 @@ void run() {
         Song song;
         if (kept.ready() && kept.track.id == track.id) song = std::move(kept);
         kept = Song{};
-        if (!song.ready()) song = ahead.take(track);
-        if (!song.ready() && generation.load() == epoch) song = source_song(track, generation, epoch);
-        if (generation.load() != epoch) { if (song.ready()) kept = std::move(song); continue; }
+        if (!song.ready() && !ahead.load(track, epoch, song)) { tries = 0; continue; }
+        if (generation.load() != epoch) { tries = 0; if (song.ready()) kept = std::move(song); continue; }
 
         std::string why = song.error;
         bool done = false;
+        int retry = song.retry;
         if (song.ready()) {
             unsigned long long skip = 0;
-            Track next;
-            bool last = false, tell = false;
+            bool tell = false;
             {
                 std::lock_guard<std::mutex> l(m);
                 if (generation.load() != epoch) { kept = std::move(song); continue; }
@@ -260,23 +285,16 @@ void run() {
                 error.clear();
                 state = Said{"Läuft", "Playing"};
                 starting = false;
-                size_t to = 0;
-                last = !neighbour(+1, repeat == all, to);
-                if (!last && to != current) next = queue[to];
             }
             if (tell) console_notify("\xe2\x99\xaa " + track.title + (track.artist.empty() ? "" : " \xe2\x80\x93 " + track.artist));
-            if (!next.id.empty()) ahead.fetch(next);
-            else if (last && related_done != track.id) {
-                bool wanted;
-                { std::lock_guard<std::mutex> l(m); wanted = endless && repeat == off; }
-                if (wanted) { related_done = track.id; std::thread(add_related, track, epoch).detach(); }
-            }
+            look_ahead();
             is_idle = false;
             double seeked = 0;
             bool quiet = false;
             int refused = 0;
             unsigned long long saved = played / kRate;
             int16_t out[1024 * 2];
+            const std::function<bool()> skipped = [epoch] { return generation.load() != epoch; };
             done = decode_song(song, [&](const int16_t *pcm, size_t frames) {
                 if (seeked > 0) skip = 0; // the decoder did the seek itself
                 const size_t cut = size_t(std::min<unsigned long long>(skip, frames));
@@ -304,16 +322,41 @@ void run() {
                     if (refused) { refused = 0; std::lock_guard<std::mutex> l(m); error.clear(); }
                     pcm += n * 2; frames -= n;
                     const unsigned long long s = played.fetch_add(n) / kRate;
-                    if (s >= saved + 10) { saved = s; save(false); }
+                    if (s >= saved + 10) { saved = s; tries = 0; save(false); look_ahead(); }
                 }
                 return true;
-            }, why, skip ? double(skip) / kRate : 0, &seeked);
+            }, why, skip ? double(skip) / kRate : 0, &seeked, skipped);
+            if (!done && song.remote) song.retry = remote_retry(*song.remote);
             idle_since = std::chrono::steady_clock::now();
+            retry = song.retry;
             kept = std::move(song);
+        }
+        if (!done && retry && generation.load() == epoch) { // no connection: skipping would not help, so wait for it with this song
+            const auto now = std::chrono::steady_clock::now();
+            if (!tries) tries_since = now;
+            if (now - tries_since < std::chrono::seconds(retry)) {
+                yt::log::line("no connection (%s): try %d", why.c_str(), ++tries);
+                kept = Song{};
+                {
+                    std::lock_guard<std::mutex> l(m);
+                    if (generation.load() != epoch) continue;
+                    seek_id = track.id; seek_frames = played;
+                    starting = true;
+                    error = L("YouTube antwortet gerade nicht. Die App versucht es weiter.", "YouTube does not answer right now. The app keeps trying.");
+                }
+                bool wait = true;
+                for (int i = std::min(15, 1 << std::min(tries, 4)) * 20; i > 0 && wait; i--) {
+                    wait_ms(50);
+                    std::lock_guard<std::mutex> l(m);
+                    wait = !paused && generation.load() == epoch;
+                }
+                continue;
+            }
         }
         {
             std::lock_guard<std::mutex> l(m);
             if (generation.load() != epoch) continue;
+            tries = 0;
             size_t to = 0;
             if (done) {
                 failures = 0;
@@ -328,10 +371,10 @@ void run() {
                 error = sign_in ? std::string(L("YouTube verlangt für deine Internetverbindung eine Anmeldung. Bitte unter Einstellungen mit YouTube anmelden. Falls ein VPN läuft: ausschalten kann auch helfen.",
                                                 "YouTube asks for a sign-in on your Internet connection. Please sign in under Settings. If you use a VPN, turning it off can help too."))
                                 : track.title + ": " + why;
-                played = 0;
                 starting = false;
                 kept = Song{};
-                if (!sign_in && ++failures < 5 && neighbour(+1, repeat == all, to) && to != current) current = to;
+                if (retry >= 60) { seek_id = track.id; seek_frames = played; paused = true; state = Said{"Angehalten", "Stopped"}; } // still no connection: the place is kept
+                else if (played = 0; !sign_in && ++failures < 5 && neighbour(+1, repeat == all, to) && to != current) current = to;
                 else { failures = 0; paused = true; state = Said{"Angehalten", "Stopped"}; }
             }
         }
@@ -426,6 +469,7 @@ bool action(const std::string &a, int v) {
         std::thread([t] {
             std::string why;
             const bool ok = source_like(t.id, why);
+            if (ok) catalog_forget_list("LM");
             console_notify(ok ? std::string(L("Gefällt mir: ", "Liked: ")) + t.title : why);
             if (!ok) { std::lock_guard<std::mutex> l(m); error = why; }
         }).detach();
@@ -441,7 +485,7 @@ bool action(const std::string &a, int v) {
             if (!have) return true;
             if (a == "prev" && played.load() / kRate > 4) to = current; // first back to the start of the song
             else if (!neighbour(a == "next" ? 1 : -1, true, to)) return true;
-            current = to; paused = false; seek_id = queue[to].id; seek_frames = 0; failures = 0;
+            current = to; paused = false; seek_id.clear(); failures = 0; played = 0;
             interrupt();
         } else if (a == "play") {
             if (v < 0 || size_t(v) >= queue.size()) return true;

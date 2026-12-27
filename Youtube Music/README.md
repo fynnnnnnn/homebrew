@@ -62,7 +62,7 @@ Payload Manager's autoload.
 | Problem | What to do |
 |---|---|
 | "YouTube asks for a sign-in on your Internet connection" | Settings → Sign in with YouTube, and enter the code on your phone |
-| The search finds nothing | The app asks your router (the `.1` of your network) for YouTube's addresses, because a jailbreak DNS often blocks them. If your router has another address, write it into `/data/ytmusic/dns.txt`. The PS5's own DNS setting stays as it is |
+| The search finds nothing | The app asks your router for YouTube's addresses, because a jailbreak DNS often blocks them. It finds the router by itself; if that fails, write its address into `/data/ytmusic/dns.txt`. The PS5's own DNS setting stays as it is |
 | "No audio output" | Note the message, and get `/data/ytmusic/ytmusic.log` and `/data/ytmusic/shell/worker.log` over FTP |
 | Fewer liked songs than on YouTube | YouTube leaves some liked entries out, for example unavailable ones |
 

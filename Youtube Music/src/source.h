@@ -10,8 +10,10 @@ struct Track{std::string id,title,artist,length{};};
 // the piece the player reads first (its start position), then the rest in the background (Remote, source.cpp)
 struct Remote;
 int64_t remote_size(Remote &r);
-int remote_read(Remote &r,int64_t pos,uint8_t *out,int n);   // waits for that piece; <0 = failed
+int remote_read(Remote &r,int64_t pos,uint8_t *out,int n,const std::function<bool()> &stop);   // waits for that piece, but not once stop() is true; <0 = failed
+int remote_retry(Remote &r);   // after a failure: Song::retry
 struct Song{Track track;std::vector<unsigned char> bytes;std::shared_ptr<Remote> remote;std::string error;double length_s=0;
+ int retry=0;   // not ready: the fault is the connection, so trying again is worth it for this many seconds (0 = the song itself)
  bool ready() const{return !bytes.empty()||remote;}};
 std::string source_id(const std::string &value,const std::string &key);
 // Reads a playlist page by page: page() gets all songs so far after each page (false = stop). Signed in, through the

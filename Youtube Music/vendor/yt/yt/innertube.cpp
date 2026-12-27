@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 // youtube-tv - InnerTube client: browse, search, player.
 // Copyright (C) 2026 BlackBearReloaded
@@ -1665,6 +1666,8 @@ struct InnerTube::Impl
 
     std::string access_token;
     bool first_answer = false;
+    std::function<bool()> stop;
+    int trouble = 0;
     std::string visitor_data;
     std::string client_name = kWebClientName;
     std::string client_version = kWebClientVersion;
@@ -2000,6 +2003,16 @@ void InnerTube::set_access_token(std::string token)
     impl_->access_token = std::move(token);
 }
 
+void InnerTube::set_stop(std::function<bool()> stop)
+{
+    impl_->stop = std::move(stop);
+}
+
+int InnerTube::trouble() const
+{
+    return impl_->trouble;
+}
+
 void InnerTube::set_first_answer(bool on)
 {
     impl_->first_answer = on;
@@ -2104,11 +2117,17 @@ bool InnerTube::player_variants(const std::string &video_id, std::vector<VideoIn
     static std::atomic<int> preferred{-1};
     constexpr int kClients = (int)(sizeof kPlayerClients / sizeof kPlayerClients[0]);
     const int start = impl_->first_answer && preferred.load() >= 0 ? preferred.load() : 0;
+    impl_->trouble = 2;
     for (int step = 0; step < kClients; step++)
     {
+        if (impl_->stop && impl_->stop())
+            break;
         const int at = (start + step) % kClients;
         const Client &client = kPlayerClients[at];
         Impl::Attempt attempt = impl_->post_once("player", impl_->player_extra(video_id), client);
+
+        if (attempt.transport_ok)
+            impl_->trouble = std::min(impl_->trouble, attempt.status == 429 || attempt.status >= 500 ? 1 : 0);
 
         int itag = 0;
         std::string reason;
