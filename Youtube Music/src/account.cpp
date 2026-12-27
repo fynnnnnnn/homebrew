@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // After miami-ytradio. YouTube accepts this kind of sign-in only from its TV client, whose pages consist of tiles.
 #include "account.h"
+#include "console.h"
 #include "json.h"
 #include "lang.h"
 #include "yt/auth.hpp"
@@ -26,6 +27,11 @@ Said state;
 std::string code, url, error;
 unsigned flow = 0; // goes up when a sign-in starts or is dropped
 
+Said signed_in_state() { // under auth_mutex
+    return auth->saved() ? Said{"Angemeldet", "Signed in"}
+                         : Said{"Angemeldet, aber nur bis YT Music beendet wird: Diese Konsole kann die Anmeldung nicht verschlüsselt speichern", "Signed in, but only until YT Music ends: this console cannot store the sign-in encrypted"};
+}
+void warn_if_not_saved(const Said &s) { if (!auth->saved()) console_notify(std::string("YT Music: ") + s.text()); } // under auth_mutex
 void show(const Said &s, const std::string &why = {}) { state = s; error = why; code.clear(); url.clear(); } // under state_mutex
 
 // ---------------------------------------------------------------- requests
@@ -116,17 +122,18 @@ void sign_in(unsigned mine) {
         { std::lock_guard<std::mutex> l(state_mutex); if (flow != mine) return; }
         std::string why;
         yt::Poll answer;
+        Said done;
         {
             std::lock_guard<std::mutex> a(auth_mutex);
             answer = auth->poll(device, &why);
-            if (answer == yt::Poll::done) { bearer = auth->access_token(); bearer_since = Clock::now(); }
+            if (answer == yt::Poll::done) { bearer = auth->access_token(); bearer_since = Clock::now(); done = signed_in_state(); warn_if_not_saved(done); }
         }
         std::lock_guard<std::mutex> l(state_mutex);
         if (flow != mine) return;
         switch (answer) {
         case yt::Poll::pending: break;
         case yt::Poll::slow_down: device.interval_s += 5; break;
-        case yt::Poll::done: signed_in = true; yt::log::line("account: signed in"); return show(Said{"Angemeldet", "Signed in"});
+        case yt::Poll::done: signed_in = true; yt::log::line("account: signed in"); return show(done);
         case yt::Poll::denied: return show(Said{"Zugriff verweigert", "Access denied"});
         case yt::Poll::expired: return show(expired);
         case yt::Poll::failed: return show(Said{"Anmeldung fehlgeschlagen", "Could not sign in"}, why);
@@ -142,7 +149,8 @@ void account_init(const std::string &token_path) {
     std::lock_guard<std::mutex> l(state_mutex);
     auth = std::make_unique<yt::Auth>(token_path);
     signed_in = auth->signed_in();
-    state = signed_in ? Said{"Angemeldet", "Signed in"} : Said{"Nicht angemeldet", "Signed out"};
+    state = signed_in ? signed_in_state() : Said{"Nicht angemeldet", "Signed out"};
+    if (signed_in) warn_if_not_saved(state);
 }
 std::string account_json() {
     std::lock_guard<std::mutex> l(state_mutex);
@@ -176,7 +184,7 @@ std::string account_token() {
     std::lock_guard<std::mutex> l(state_mutex);
     signed_in = auth->signed_in();
     error = ok ? std::string() : why;
-    state = ok ? Said{"Angemeldet", "Signed in"} : signed_in ? Said{"Die Sitzung konnte nicht erneuert werden", "Could not renew the session"}
+    state = ok ? signed_in_state() : signed_in ? Said{"Die Sitzung konnte nicht erneuert werden", "Could not renew the session"}
                                                              : Said{"Die Sitzung ist abgelaufen: bitte neu anmelden", "The session expired: sign in again"};
     return bearer;
 }

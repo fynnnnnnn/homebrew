@@ -3,6 +3,7 @@
 #pragma once
 #include "net_compat.h"
 #include <cstdio>
+#include <dirent.h>
 #include <string>
 
 inline std::string load_file(const std::string &path, size_t most = 4u << 20) { // empty when there is none
@@ -24,4 +25,23 @@ inline bool store_file(const std::string &path, const std::string &body) {
     if (ok && replace_file(tmp, path)) return true;
     remove(tmp.c_str());
     return false;
+}
+// Deletes a folder with everything in it. Links are deleted, not followed.
+inline bool remove_folder(const std::string &path) {
+    DIR *d = opendir(path.c_str());
+    if (!d) return false;
+    while (dirent *e = readdir(d)) {
+        const std::string name = e->d_name, p = path + "/" + name;
+        if (name == "." || name == "..") continue;
+        struct stat st;
+#ifdef _WIN32
+        const bool found = !stat(p.c_str(), &st);
+#else
+        const bool found = !lstat(p.c_str(), &st);
+#endif
+        if (found && (st.st_mode & S_IFMT) == S_IFDIR) remove_folder(p);
+        else remove(p.c_str());
+    }
+    closedir(d);
+    return !rmdir(path.c_str());
 }

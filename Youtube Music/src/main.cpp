@@ -111,12 +111,12 @@ int main() {
     curl_global_init(CURL_GLOBAL_DEFAULT);
     account_init(kData + "/auth.json");
     access_init(kData + "/access.txt");
+    home_app_check(kHttpPort);
     std::thread(listen_for_successor, control).detach();
     start_audio();
     player::start(kData);
     covers_start(kData + "/covers");
     std::thread(load_first_pages).detach();
     std::thread(announce).detach();
-    std::thread(home_app_install, kHttpPort).detach();
     web::serve(http, api_answer);
 }

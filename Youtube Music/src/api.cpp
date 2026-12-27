@@ -2,6 +2,7 @@
 #include "api.h"
 #include "access.h"
 #include "account.h"
+#include "audio_out.h"
 #include "catalog.h"
 #include "console.h"
 #include "covers.h"
@@ -20,7 +21,8 @@
 #include <thread>
 
 namespace {
-std::string language_file;
+std::string data_folder, language_file, no_tile_file; // no_tile_file: exists once the question about the tile was declined
+std::atomic<bool> removed{false}; // everything is deleted, the program is about to end
 std::atomic<int> card_state{0}, card_opened{0}, icon_loaded{0}, console_clicks{0}; // card_state: 0 not yet, 1 sent, -1 not available
 std::mutex info_mutex; // protects the rest
 std::string audio_info, net_problem, page_error;
@@ -91,6 +93,7 @@ std::string status(bool console) { // what the page asks for every second
     std::lock_guard<std::mutex> l(info_mutex);
     std::string s = std::string(",\"version\":") + json_quote(kVersion) + ",\"lang\":\"" + ui_code() + "\",\"lang_set\":\"" + ui_choice() + "\",\"audio_ok\":" + yes_no(audio_ok) + ",\"audio\":" + json_quote(audio_info) +
         ",\"card\":[" + std::to_string(card_state) + "," + std::to_string(icon_loaded) + "," + std::to_string(card_opened) + "," + std::to_string(console_clicks) + "],\"tile\":" + json_quote(home_app_state()) +
+        ",\"tile_ask\":" + yes_no(!home_app_installed() && load_file(no_tile_file, 8).empty()) + ",\"tile_all\":" + yes_no(home_app_takes_all()) +
         ",\"js\":" + json_quote(page_error) + ",\"net\":" + json_quote(net_problem) + ",\"account\":" + account_json();
     if (console) s += std::string(",\"console\":true,\"ask\":") + yes_no(access_needed()) + ",\"pair\":" + json_quote(access_code());
     return player::status(s);
@@ -160,6 +163,34 @@ bool change_access(yyjson_val *r) {
     if (yyjson_is_bool(ask)) return access_need(yyjson_get_bool(ask));
     return yyjson_get_bool(yyjson_obj_get(r, "forget")) && access_forget_devices();
 }
+bool change_tile(yyjson_val *r) { // {"add": true} from the question or the settings, {"add": false} = do not ask again
+    yyjson_val *add = yyjson_obj_get(r, "add");
+    if (!yyjson_is_bool(add)) return false;
+    return yyjson_get_bool(add) ? home_app_install(kHttpPort) : store_file(no_tile_file, "no");
+}
+// Deletes what YT Music has stored on this console, takes the tile away and ends the program
+web::Reply remove_all() {
+    static std::mutex once;
+    std::lock_guard<std::mutex> l(once);
+    if (removed) return {400, L("Ungültige Anfrage", "Invalid request")};
+    const bool tile = home_app_remove();
+    const std::string why = tile ? "" : home_app_state();
+    account_logout();
+    player::action("clear", 0);
+    audio_shutdown();
+    yt::log::close();
+    bool data = false;
+    for (int i = 0; i < 5 && !data; i++) { // something may just be saving
+        if (i) std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        data = remove_folder(data_folder);
+    }
+    removed = true;
+    console_notify(!data ? L("YT Music wurde beendet, aber nicht alle Daten ließen sich löschen: ", "YT Music has ended, but some data could not be deleted: ") + data_folder
+                   : tile ? std::string(L("YT Music wurde beendet und alle Daten sind gelöscht.", "YT Music has ended and all its data is deleted."))
+                          : std::string(L("YT Music wurde beendet und alle Daten sind gelöscht. Nur die Kachel ist noch da.", "YT Music has ended and all its data is deleted. Only the tile is still there.")));
+    std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(2)); _exit(0); }).detach(); // after the answer is sent
+    return json_reply(std::string("{\"ok\":true,\"data\":") + yes_no(data) + ",\"tile\":" + yes_no(tile) + ",\"why\":" + json_quote(why) + "}");
+}
 bool choose_language(const std::string &code) {
     if (!ui_choose(code.c_str())) return false;
     store_file(language_file, code);
@@ -179,6 +210,7 @@ web::Reply post(const web::Request &q, bool allowed) {
     if (p == "/api/pair") return pair(r);
     if (!allowed) return kNotPaired;
     if (p == "/api/addto") return add_to_playlist(r);
+    if (p == "/api/remove" && q.console && yyjson_get_bool(yyjson_obj_get(r, "sure"))) return remove_all(); // not from a phone
 
     const auto number = [r](const char *name) { return int(yyjson_get_int(yyjson_obj_get(r, name))); };
     bool ok = false;
@@ -187,6 +219,7 @@ web::Reply post(const web::Request &q, bool allowed) {
     else if (p == "/api/playlist") ok = play_list(id_field(r, "id"), size_t(std::max(0, number("index"))), yyjson_get_bool(yyjson_obj_get(r, "shuffle")), track_field(r, "song"));
     else if (p == "/api/access") ok = q.console && change_access(r); // a paired phone could otherwise let everyone in
     else if (p == "/api/language") ok = choose_language(field(r, "lang", 4));
+    else if (p == "/api/tile") ok = change_tile(r);
     else if (p == "/api/card") ok = api_card(L("Musik auswählen und steuern", "Choose and control your music"));
     else if (p == "/api/login") { account_login(); ok = true; }
     else if (p == "/api/logout") { account_logout(); catalog_forget_account(); ok = true; }
@@ -202,7 +235,9 @@ web::Reply post(const web::Request &q, bool allowed) {
 } // namespace
 
 void api_start(const std::string &data_dir) {
+    data_folder = data_dir;
     language_file = data_dir + "/language.txt";
+    no_tile_file = data_dir + "/no-tile";
     ui_choose(load_file(language_file, 8).substr(0, 2).c_str());
 }
 void api_audio(bool ok, const std::string &info) {
@@ -216,6 +251,7 @@ bool api_card(const std::string &text) {
     return ok;
 }
 web::Reply api_answer(const web::Request &q) {
+    if (removed) return {503, "YT Music has ended"};
     if (q.post && q.console) console_clicks++;
     const bool allowed = q.console || access_allowed(q.cookies);
     return q.post ? post(q, allowed) : get(q, allowed);

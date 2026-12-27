@@ -133,6 +133,8 @@ main>*{max-width:1184px;margin-left:auto;margin-right:auto}
 @media(prefers-reduced-motion:reduce){.skel,.wait,.eq i{animation:none}.eq i{transform:scaleY(.7)}}
 .set{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:15px 0;border-bottom:1px solid var(--line)}
 .set small{display:block;color:var(--dim)}
+.rights{color:var(--dim);max-width:900px;margin:12px 0}
+.set button{flex:none}.two{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;flex:none;max-width:50%}
 select{font:inherit;color:#fff;background:#292929;border:1px solid #444;border-radius:8px;padding:9px 12px;cursor:pointer}
 select:hover{border-color:#888}
 .set input{width:26px;height:26px;accent-color:var(--hot)}
@@ -326,7 +328,7 @@ async function showPage(url,mine,before,full,skeleton){
 let back=false;function restore(){if(back)view_.scrollTop=scrolls.get(location.hash)||0;back=false;}
 const chips=(list,on)=>el("div",{cls:"chips"},...list.map(([id,name,click])=>el("button",{cls:"chip"+(id===on?" on":""),on:click},name)));
 let moods=null;
-async function home(mine){const c=moods?chips(moods.slice(0,11).map(i=>[i.p,i.title,()=>openItem(i)])):el("div",{cls:"chips"});await showPage("/api/page?id=home",mine,[c]);
+async function home(mine){const c=moods?chips(moods.slice(0,11).map(i=>[i.p,i.title,()=>openItem(i)])):el("div",{cls:"chips"});await showPage("/api/page?id=home",mine,[tile(true),c]);
   if(!moods){try{const p=await load("/api/page?id=FEmusic_moods_and_genres");moods=p.shelves[0].items;if(mine===serial)c.replaceWith(chips(moods.slice(0,11).map(i=>[i.p,i.title,()=>openItem(i)])));}catch(e){}}}
 function library(mine,part){const c=chips(["playlists","songs","albums","artists"].map(k=>[k,T[k],()=>k==="songs"?go("list","LM"):go("library",k===part?"":k)]),part);return showPage("/api/page?id=library"+(part?":"+part:""),mine,S&&S.account.signed_in?[c]:[],true);}
 async function search(mine,q,f){f=f||"";$("q").value=q;const c=chips([["","songs"],["albums","albums"],["artists","artists"],["playlists","playlists"]].map(([k,n])=>[k,T[n],()=>go("search",q,k)]),f);await showPage("/api/search?q="+enc(q)+"&f="+f,mine,[c],true,f?null:skelRows(14));}
@@ -359,16 +361,27 @@ function playing(){const i=$("playing");if(!i||!S)return;const key=[S.id,S.shuff
 const setting=(name,sub,right)=>el("div",{cls:"set"},el("span",null,name,el("small",null,sub||"")),right);
 function toggle(name,sub,on,key){const b=el("input",{type:"checkbox","aria-label":name});b.checked=on;b.onchange=()=>act(key,b.checked?1:0);return setting(name,sub,b);}
 function account(){const a=S?S.account:{};if(a.signed_in)return setting(T.account,a.state,el("button",{cls:"soft",on:()=>post("/api/logout")},T.logout));
-  const box=el("div",null,setting(T.account,(a.state||"")+(a.error?" ("+a.error+")":""),el("button",{cls:"solid",on:()=>post("/api/login")},T.login)));
+  const box=el("div",null,setting(T.account,(a.state||"")+(a.error?" ("+a.error+")":""),el("button",{cls:"solid",on:()=>post("/api/login")},T.login)),el("p",{cls:"rights"},T.rights));
   if(a.code){const link=/^https:\/\//.test(a.url)?a.url:"https://www.google.com/device";box.append(el("p",null,T.open+" ",el("b",null,link.replace("https://",""))),el("div",{cls:"code"},a.code));}return box;}
 function languages(){const s=el("select",{"aria-label":T.lang},el("option",{value:""},T.auto),...Object.keys(LANGS).map(k=>el("option",{value:k},LANGS[k].name)));s.value=S.lang_set||"";s.onchange=()=>post("/api/language",{lang:s.value});return s;}
 const spaced=c=>c.slice(0,3)+" "+c.slice(3);
 function devices(){if(!S.console)return[];const set=async b=>{await post("/api/access",b);await poll();if(where()[0]==="settings")render();},t=el("input",{type:"checkbox","aria-label":T.ask});t.checked=S.ask;t.onchange=()=>set({ask:t.checked});
   return[S.ask&&setting(T.code,T.code2,el("b",{cls:"code",style:"margin:0"},spaced(S.pair))),setting(T.ask,T.ask2,t),S.ask&&setting(T.cut,T.cut2,el("button",{cls:"soft",on:()=>set({forget:true})},T.cutb))].filter(Boolean);}
+/* The tile: asked for once on the home page, later in the settings */
+function tile(ask){if(!S||(ask&&!S.tile_ask))return null;if(S.tile==="installed")return setting(T.tile,T.tileon);
+  const set=async(b,add)=>{b.disabled=true;if(!await post("/api/tile",{add}))toast(T.failed);b.disabled=false;}; // poll() draws the new state
+  const yes=el("button",{cls:ask?"solid":"soft",on:()=>set(yes,true)},T.tileadd),no=ask&&el("button",{cls:"soft",on:()=>set(no,false)},T.tileno);
+  return setting(T.tile,T.tile2+(S.tile_all?" "+T.tile3:"")+(/^not/.test(S.tile)?"":" ("+S.tile+")"),el("div",{cls:"two"},yes,no||null));}
+/* Delete everything and end the app: only on the PS5 itself */
+let sure=false,ended=false;
+function removal(){if(!S.console)return null;const ask=b=>{sure=b;render();};if(!sure)return setting(T.gone,T.gone2,el("button",{cls:"soft",on:()=>ask(true)},T.goneb));
+  const yes=el("button",{cls:"solid",on:async()=>{yes.disabled=true;let r=null;try{r=await(await fetch("/api/remove",{method:"POST",headers:{"Content-Type":"application/json","X-YTMusic":"1"},body:JSON.stringify({sure:true})})).json();}catch(e){}if(!r||!r.ok){toast(T.failed);return ask(false);}
+    ended=true;fill(note([T.gone4,!r.data&&T.gone5,!r.tile&&T.gone6+" ("+r.why+")"].filter(Boolean).join(" ")));}},T.goney);
+  return setting(T.gone,T.gone3,el("div",{cls:"two"},yes,el("button",{cls:"soft",on:()=>ask(false)},T.cancel)));}
 function settings(){if(!S)return fill(skelRows(6));const sent=el("button",{cls:"soft",on:async()=>{sent.textContent=await post("/api/card")?T.sent:T.failed;}},T.send);
-  fill(el("div",{cls:"head"},el("h2",null,T.settings)),account(),setting(T.lang,T.lang2,languages()),toggle(T.endless,T.endless2,S.endless,"endless"),toggle(T.notify,T.notify2,S.notify,"notify"),setting(T.card,T.card2,sent),
-  setting(T.phone,T.phone2,el("button",{cls:"soft",on:()=>{location.href="/app";}},T.show)),...devices(),setting(T.audio,S.audio),el("p",{cls:"a"},"Version "+S.version));}
-function render(changed){const mine=++serial,[v,a,b]=where();onScroll=null;if(changed){back=scrolls.has(location.hash);if(!back)view_.scrollTop=0;}
+  fill(el("div",{cls:"head"},el("h2",null,T.settings)),account(),setting(T.lang,T.lang2,languages()),toggle(T.endless,T.endless2,S.endless,"endless"),toggle(T.notify,T.notify2,S.notify,"notify"),setting(T.card,T.card2,sent),tile(),
+  setting(T.phone,T.phone2,el("button",{cls:"soft",on:()=>{location.href="/app";}},T.show)),...devices(),setting(T.audio,S.audio),removal(),el("p",{cls:"a"},"Version "+S.version));}
+function render(changed){if(ended)return;const mine=++serial,[v,a,b]=where();onScroll=null;if(changed){back=scrolls.has(location.hash);if(!back)view_.scrollTop=0;}
   if(v!=="queue")queueBox=null;if(v!=="search")$("q").value="";side();if(v!=="list"&&v!=="page")tintView();
   if(v==="explore")showPage("/api/page?id=FEmusic_explore",mine,[]);else if(v==="library")library(mine,a);else if(v==="page")showPage("/api/page?id="+enc(a)+"&p="+enc(b||""),mine,[]);
   else if(v==="list")list(mine,a);else if(v==="search")search(mine,a,b);else if(v==="queue")showQueue();else if(v==="settings")settings();else home(mine);}
@@ -392,11 +405,12 @@ function bar(){const w=lost?T.lost:!S?"":S.net||S.error||(!S.audio_ok?T.audio+":
 const level=e=>e.style.setProperty("--p",(e.max>0?e.value/e.max*100:0)+"%");
 function clock(){if(!S||seekDrag)return;const p=Math.min(S.len||1e9,S.pos+(S.paused||!S.len?0:(Date.now()-posAt)/1000));if(+$("seek").max!==S.len)$("seek").max=S.len;$("seek").value=p;level($("seek"));put($("time"),mmss(p)+" / "+mmss(S.len));}
 let polling=false,again=false;
-async function poll(){if(polling){again=true;return;}polling=true;do{again=false;const old=S;
+async function poll(){if(ended)return;if(polling){again=true;return;}polling=true;do{again=false;const old=S;
     try{S=await get("/api/status");posAt=Date.now();lost=false;const lang=LANGS[S.lang]||LANGS.en;
       if(!old||T!==lang){if(old){pages.clear();moods=null;mine_=null;}T=lang;words();sideKey="";render();}
       const sign=old&&old.account.signed_in!==S.account.signed_in;if(sign){pages.clear();mine_=null;sideKey="";}if(S.account.signed_in&&!mine_)myLists();
       if(sign||(old&&JSON.stringify(old.account)!==JSON.stringify(S.account)&&(where()[0]==="settings"||where()[0]==="library")))render();
+      if(old&&(old.tile!==S.tile||old.tile_ask!==S.tile_ask)&&["","home","settings"].includes(where()[0]||""))render();
       if(where()[0]==="queue"){loadQueue();if(old&&old.index!==S.index)mark();}
     }catch(e){lost=e.message!=="401";}bar();}while(again);polling=false;}
 

@@ -54,6 +54,8 @@ class Auth
     // Where the token is kept (the file name is chosen by the app).
     const std::string &token_path() const;
     bool signed_in() const;
+    // False: the sign-in could not be stored encrypted and ends with the program.
+    bool saved() const;
     void sign_out();
 
     // The saved refresh token as the JSON the app writes: {"v":1,

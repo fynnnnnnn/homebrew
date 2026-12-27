@@ -11,16 +11,23 @@
 #include <cstring>
 #include <mutex>
 
+static const char kInstalled[] = "installed", kNone[] = "not installed";
 static std::mutex state_mutex;
-static std::string state = "not installed";
+static std::string state = kNone;
 static void set_state(const std::string &s) { std::lock_guard<std::mutex> l(state_mutex); state = s; }
 std::string home_app_state() { std::lock_guard<std::mutex> l(state_mutex); return state; }
+bool home_app_installed() { return home_app_state() == kInstalled; }
 std::string app_icon_png() { return std::string((const char *)APP_ICON, sizeof APP_ICON); }
 
-#ifdef VI_YTM_HOST
-void home_app_install(int) { set_state("PC test"); }
+#ifdef VI_YTM_HOST // PC test: only the file that remembers it
+static const char kDone[] = "ytmusic-data/app-registered";
+void home_app_check(int) { set_state(load_file(kDone).empty() ? kNone : kInstalled); }
+bool home_app_install(int) { set_state(store_file(kDone, "1") ? kInstalled : "failed"); return home_app_installed(); }
+bool home_app_remove() { set_state(kNone); return true; }
+bool home_app_takes_all() { return true; }
 #else
 #include <ps5/kernel.h>
+#include <ps5/nid.h>
 #include <sys/stat.h>
 #include <unistd.h>
 extern "C" {
@@ -28,34 +35,65 @@ int sceAppInstUtilInitialize(void);
 int sceAppInstUtilTerminate(void);
 int sceAppInstUtilAppInstallAll(void *);
 }
+static std::mutex work; // one change at a time
+static const char kId[] = "YTMU00001", kFolder[] = "/user/app/YTMU00001/sce_sys", kDone[] = "/data/ytmusic/app-registered";
 
-static void report(const char *what, int rc) {
+static bool report(const char *what, int rc) {
+    yt::log::line("tile: %s: %08x", what, (unsigned)rc);
     char b[96];
-    snprintf(b, sizeof b, "%s %s: %08x", rc ? "failed" : "installed", what, (unsigned)rc);
-    set_state(b);
-    yt::log::line("tile: %s", b);
+    snprintf(b, sizeof b, "failed %s: %08x", what, (unsigned)rc);
+    if (rc) set_state(b);
+    return !rc;
 }
-void home_app_install(int port) {
-    const char *id = "YTMU00001", *done = "/data/ytmusic/app-registered";
-    const std::string dir = std::string("/user/app/") + id, sys = dir + "/sce_sys";
-    const std::string param = std::string("{\"applicationCategoryType\":65536,\"titleId\":\"") + id + "\",\"deeplinkUri\":\"http://127.0.0.1:" + std::to_string(port) +
-        "/\",\"localizedParameters\":{\"defaultLanguage\":\"en-US\",\"en-US\":{\"titleName\":\"YT Music (Homebrew)\"},\"de-DE\":{\"titleName\":\"YT Music (Homebrew)\"}}}";
-    struct stat st;
-    if (load_file(sys + "/param.json") == param && load_file(sys + "/icon0.png") == app_icon_png() && !stat(done, &st)) { set_state("installed"); return; }
-    mkdir(dir.c_str(), 0755);
-    mkdir(sys.c_str(), 0755);
-    if (!store_file(sys + "/param.json", param) || !store_file(sys + "/icon0.png", app_icon_png())) { set_state("cannot write " + sys); yt::log::line("tile: cannot write %s", sys.c_str()); return; }
-    int rc = sceAppInstUtilInitialize();
-    if (rc) { report("sceAppInstUtilInitialize", rc); return; }
-    // Newer firmwares no longer have the function for a single folder (it is missing on 14.40): there, as in Payload
-    // Manager, the one that registers every folder in /user/app is used. Looked up by its id, so the app starts anywhere.
+// Looked up at run time, so the app also starts on firmwares that lack it
+static intptr_t function(const char *name) {
     uint32_t lib = 0;
-    int (*one)(const char *, const char *, void *) = nullptr;
-    if (!kernel_dynlib_handle(-1, "libSceAppInstUtil.sprx", &lib)) one = (int (*)(const char *, const char *, void *))kernel_dynlib_resolve(-1, lib, "Wudg3Xe3heE");
-    rc = one ? one(id, "/user/app/", nullptr) : sceAppInstUtilAppInstallAll(nullptr);
+    char nid[12]{};
+    return kernel_dynlib_handle(-1, "libSceAppInstUtil.sprx", &lib) || !nid_encode(name, nid) ? 0 : kernel_dynlib_resolve(-1, lib, nid);
+}
+using InstallOne = int (*)(const char *, const char *, void *); // missing on 14.40
+static InstallOne install_one() { static const InstallOne f = (InstallOne)function("sceAppInstUtilAppInstallTitleDir"); return f; }
+bool home_app_takes_all() { return !install_one(); }
+
+static std::string param_json(int port) {
+    return std::string("{\"applicationCategoryType\":65536,\"titleId\":\"") + kId + "\",\"deeplinkUri\":\"http://127.0.0.1:" + std::to_string(port) +
+        "/\",\"localizedParameters\":{\"defaultLanguage\":\"en-US\",\"en-US\":{\"titleName\":\"YT Music (Homebrew)\"},\"de-DE\":{\"titleName\":\"YT Music (Homebrew)\"}}}";
+}
+void home_app_check(int port) {
+    struct stat st; // older versions left the file that remembers it empty: only its existence counts
+    set_state(load_file(std::string(kFolder) + "/param.json") == param_json(port) && !stat(kDone, &st) ? kInstalled : kNone);
+}
+bool home_app_install(int port) {
+    std::lock_guard<std::mutex> l(work);
+    if (home_app_installed()) return true;
+    const std::string dir = kFolder;
+    mkdir(dir.substr(0, dir.rfind('/')).c_str(), 0755);
+    mkdir(kFolder, 0755);
+    if (!store_file(dir + "/param.json", param_json(port)) || !store_file(dir + "/icon0.png", app_icon_png())) { set_state("cannot write " + dir); yt::log::line("tile: cannot write %s", kFolder); return false; }
+    if (!report("sceAppInstUtilInitialize", sceAppInstUtilInitialize())) return false;
+    // Without the function for a single folder, the one that registers every folder in /user/app is used, as in Payload
+    // Manager. The page says so before.
+    const InstallOne one = install_one();
+    const int rc = one ? one(kId, "/user/app/", nullptr) : sceAppInstUtilAppInstallAll(nullptr);
     sceAppInstUtilTerminate();
-    report(one ? "sceAppInstUtilAppInstallTitleDir" : "sceAppInstUtilAppInstallAll", rc);
-    if (!rc) store_file(done, "1");
+    if (!report(one ? "sceAppInstUtilAppInstallTitleDir" : "sceAppInstUtilAppInstallAll", rc)) return false;
+    store_file(kDone, "1");
+    set_state(kInstalled);
+    return true;
+}
+bool home_app_remove() {
+    std::lock_guard<std::mutex> l(work);
+    struct stat st;
+    if (stat(kFolder, &st)) { set_state(kNone); return true; }
+    const auto uninstall = (int (*)(const char *, int *))function("sceAppInstUtilAppUnInstall");
+    if (!uninstall) return report("sceAppInstUtilAppUnInstall is missing", -1);
+    if (!report("sceAppInstUtilInitialize", sceAppInstUtilInitialize())) return false;
+    int detail = 0;
+    const int rc = uninstall(kId, &detail); // only ever this one id
+    sceAppInstUtilTerminate();
+    if (!report("sceAppInstUtilAppUnInstall", rc)) return false;
+    set_state(kNone);
+    return true;
 }
 #endif
 

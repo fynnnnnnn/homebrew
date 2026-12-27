@@ -4,8 +4,8 @@
 //
 // The public YouTube-TV client. begin() starts the flow, poll() is called on
 // the interval the server returns, and the refresh token is kept in
-// token_path (a small "v":1 JSON written through the kit's atomic writer) so
-// the next launch can refresh silently.
+// token_path so the next launch can refresh silently. It is only ever written
+// encrypted (secret.h); where that is not possible it stays in memory.
 
 #include "yt/auth.hpp"
 
@@ -209,6 +209,7 @@ struct Auth::Impl
     std::string client_id;
     std::string client_secret;
     bool identity_tried = false;
+    bool saved = false; // the sign-in is on disk, so it survives a restart
 
     // Fetches the TV page and its bundle once; falls back to the last known
     // pair. Cached for the process lifetime.
@@ -267,8 +268,9 @@ struct Auth::Impl
                 refresh_token = text;
         }
         yyjson_doc_free(doc);
+        saved = sealed && !refresh_token.empty();
         if (!sealed && !refresh_token.empty())
-            persist(); // written by a version before 1.6.0: replace it with the encrypted form
+            persist(); // written by an older version: replace it with the encrypted form
     }
 
     std::string token_json() const
@@ -281,17 +283,20 @@ struct Auth::Impl
         return json;
     }
 
-    void persist() const
+    void persist()
     {
         if (token_path.empty() || refresh_token.empty())
             return;
-        // Bound to this console. Without a console id the sign-in still has to survive a restart.
         const std::string sealed = secret_seal(token_json());
-        if (sealed.empty())
-            log::line("account: no console id, the sign-in is saved without encryption");
-        const std::string failed = hui::save::write_atomic(token_path, sealed.empty() ? token_json() : sealed);
-        if (!failed.empty())
-            log::line("account: the sign-in could not be saved (%s)", failed.c_str());
+        const std::string failed = sealed.empty() ? "no encryption on this console" : hui::save::write_atomic(token_path, sealed);
+        saved = failed.empty();
+        if (saved)
+            return;
+        log::line("account: the sign-in is only kept until the restart (%s)", failed.c_str());
+        // An older version may have left it there unencrypted.
+        std::string old;
+        if (hui::save::read_file(token_path, &old) && !old.empty() && !secret_is_sealed(old) && std::remove(token_path.c_str()))
+            log::line("account: the unencrypted sign-in could not be deleted");
     }
 };
 
@@ -528,6 +533,11 @@ const std::string &Auth::access_token() const
 bool Auth::signed_in() const
 {
     return !impl_->refresh_token.empty();
+}
+
+bool Auth::saved() const
+{
+    return impl_->saved;
 }
 
 void Auth::sign_out()

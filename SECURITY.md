@@ -24,9 +24,21 @@ playlists or addresses, but have a look at a log file before you post it.
   device. Do not forward this port on your router, and do not use it on a network you share with strangers.
 - Web sites cannot use it through your browser: changes need a header only its own page sends, and requests that come in
   under a foreign host name are refused.
-- The sign-in uses Google's code page, so your password never reaches the console. The resulting access is stored in
-  `/data/ytmusic/auth.json`, encrypted (AES-256-GCM) with a key made from the id of your console. A copy of the file alone
-  is useless on another device. **Other payloads can still get at it**: they have the same rights as this one and can ask
-  for the same id. "Sign out" deletes it on the console only. To end the access everywhere,
-  remove the access in your Google account under *Security → Your connections to third-party apps and services*.
-- It talks only to YouTube and Google. There is no telemetry.
+- The sign-in uses Google's code page, so your password never reaches the console. **It gives the app full access to your
+  YouTube account** (the scope `auth/youtube`): it could view, change and delete things there. The app uses this for your
+  library, for Like and to add songs to playlists. There is no read-only mode. The page says so before you sign in.
+- The access is stored in `/data/ytmusic/auth.json`, encrypted (AES-256-GCM) with a key made from the id of your console.
+  A copy of the file alone is useless on another device. **Other payloads can still get at it**: they have the same rights
+  as this one and can ask for the same id.
+- Since 1.6.2 the sign-in is never stored unencrypted. If the console does not give out its id, you stay signed in only
+  until YT Music ends, and the app tells you. Versions 1.6.0 and 1.6.1 stored it as plain text in that case and only noted
+  it in the log. An unencrypted file of an older version is encrypted at the next start, or deleted if that is not possible.
+- "Sign out" and "Remove YT Music" delete the access on the console only. To end it everywhere, remove it in your Google
+  account under *Security → Your connections to third-party apps and services*. It belongs to "YouTube on TV", so this can
+  also sign out your TVs.
+- It exchanges data only with YouTube and Google. There is no telemetry. It asks your router for their addresses, and the
+  console's own DNS server if the router does not answer. When a search finds nothing, it also looks up the addresses of
+  `www.cloudflare.com` and `www.wikipedia.org`, to tell a blocking DNS server from a missing Internet connection. It does
+  not connect to these two, but the DNS server sees the question.
+- Since 1.6.2 the tile is only added when you ask for it. On firmwares without the function for a single app, such as
+  14.40, the console then registers every folder in `/user/app` again, not only the one of YT Music.

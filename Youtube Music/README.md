@@ -46,9 +46,10 @@ The helper stays loaded until the console restarts, and the next start of YT Mus
 1. Install and launch **YT Music** in Payload Manager (see the [main README](../README.md)), or send the file yourself:
    `tools\send.ps1 <PS5-IP>`
 2. Open it in one of these ways:
-   - the tile **YT Music (Homebrew)** on the home screen
    - **PS button → Notifications → YT Music → Open**, as a card in the Control Center
    - `http://<PS5-IP>:9301` on your phone or PC
+   - the tile **YT Music (Homebrew)** in the Media tab of the home screen, once you have added it. The app asks you on its
+     home page, and you can add it later in the *Settings*
 
 A phone or PC asks for a code the first time. The PS5 shows it in the notification at the start and in its own
 *Settings*. The QR code (*Settings → Use your phone*) already contains it. The code changes with every start, but devices
@@ -56,6 +57,14 @@ that are connected stay connected.
 
 Launching it again replaces the running copy. After a restart of the console, launch it again first, or add it to
 Payload Manager's autoload.
+
+## Remove
+
+*Settings → Remove YT Music*, on the PS5 itself, deletes everything the app has stored in `/data/ytmusic` (sign-in,
+connected devices, settings, queue, history, pictures, log), takes the tile away and ends the app. If the console does not
+let it remove the tile, select the tile, press the Options button and delete it. Then remove YT Music in Payload Manager.
+Your YouTube account and playlists stay as they are; to end the app's access to the account too, see
+[SECURITY.md](../SECURITY.md).
 
 ## Problems
 
@@ -66,8 +75,9 @@ Payload Manager's autoload.
 | "No audio output" | Note the message, and get `/data/ytmusic/ytmusic.log` and `/data/ytmusic/shell/worker.log` over FTP |
 | Fewer liked songs than on YouTube | YouTube leaves some liked entries out, for example unavailable ones |
 
-About the account: this is an unofficial client, so use a second account if you want to be safe. The sign-in is stored on
-the console in `/data/ytmusic/auth.json`, encrypted for this console; signing out deletes it there. What that protects
+About the account: this is an unofficial client, and signing in gives it full access to your YouTube account, so use a second
+account if you want to be safe. The sign-in is stored on the console in `/data/ytmusic/auth.json`, always encrypted for this
+console; signing out deletes it there. What that protects
 against, and what not, is in [SECURITY.md](../SECURITY.md).
 
 ## Feedback
