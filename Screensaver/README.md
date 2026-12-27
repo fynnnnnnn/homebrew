@@ -24,10 +24,18 @@ The pictures were drawn on a PC with the same code and images.
 
 A jailbroken PS5 with an ELF loader (port 9021) or [Payload Manager](https://github.com/itsPLK/ps5-payload-manager).
 
-| Firmware | Status |
-|---|---|
-| **14.40** | ✅ Tested over two games and in the home menu: all themes, one of my own with 4K pictures, muting, menu, home screen icon, about 60 pictures per second |
-| Others | 🟠 Untested. It looks up what it needs and stops with a message if something is missing |
+### Firmware
+
+| Firmware | Status | Why |
+|---|---|---|
+| **14.40** | ✅ Tested | Over two games and in the home menu: themes, one of my own with 4K pictures, muting, menu, home screen icon, about 60 pictures per second |
+| 14.42, 14.23, 14.22, 14.20, 14.10, 14.00 | 🟡 Untested, likely to work | The SDK uses the same kernel addresses as for 14.40 |
+| 1.00 to 13.60 | 🟠 Untested, might work | The SDK knows these firmwares¹, but nobody has tried the screensaver there. Drawing over the game and the Control Center card are the most likely parts to fail |
+
+¹ Except a few in-between versions the SDK does not list. The screensaver looks up what it needs and stops with a message if
+something is missing.
+
+Did you try another one? Open an [issue](https://github.com/fynnnnnnn/homebrew/issues) with your firmware and what worked.
 
 It draws with a small helper inside `SceShellUI`, the console's own interface. **Save your game before the first start.** The
 helper stays loaded until the console restarts, and the next start uses it again. Do not use it together with other overlays
