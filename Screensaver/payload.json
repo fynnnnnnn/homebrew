@@ -1,0 +1,8 @@
+{
+  "id": "screensaver",
+  "name": "Screensaver",
+  "version": "1.0.0",
+  "elf": "build/screensaver.elf",
+  "category": "Utilities & Tools",
+  "description": "Moving pictures or a clock over a running game when nobody has touched a controller for a while. Seven themes in 4K, OLED mode, menu in eight languages. No kstuff or ShadowMount needed. Tested on FW 14.40. Save your game before the first start."
+}

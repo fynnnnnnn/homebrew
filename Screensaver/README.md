@@ -19,7 +19,7 @@ part of the screen.
 
 ## Requirements
 
-A jailbroken PS5 with an ELF loader (port 9021).
+A jailbroken PS5 with an ELF loader (port 9021) or [Payload Manager](https://github.com/itsPLK/ps5-payload-manager).
 
 | Firmware | Status |
 |---|---|
@@ -34,14 +34,11 @@ Not tested yet: rest mode, several controllers on the console, real video apps a
 
 ## Start
 
-It is not in the Payload Manager source yet. [Build it](#build) and send it to the ELF loader:
+Install and launch **Screensaver** in Payload Manager (see the [main README](../README.md)), or [build it](#build) and send the
+file yourself: `tools\send.ps1 <PS5-IP>`
 
-```powershell
-tools\send.ps1 <PS5-IP>
-```
-
-Then press any button once: it only starts after it has seen an input, so that it is sure it can be ended again. Sending it
-again replaces the running copy. After a restart of the console, start it again.
+Then press any button once: it only starts after it has seen an input, so that it is sure it can be ended again. Launching it
+again replaces the running copy. After a restart of the console, launch it again, or add it to Payload Manager's autoload.
 
 Open the menu in one of these ways:
 
@@ -79,7 +76,8 @@ From a PC, `tools\minuten.ps1 <PS5-IP> 15` sets the time.
 
 ## Remove
 
-Switch off the home screen icon in the menu, restart the console and delete `/data/screensaver`.
+Switch off the home screen icon in the menu, remove Screensaver in Payload Manager, restart the console and delete
+`/data/screensaver`.
 
 ## Feedback
 
