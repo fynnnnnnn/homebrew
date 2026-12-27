@@ -42,3 +42,16 @@ playlists or addresses, but have a look at a log file before you post it.
   not connect to these two, but the DNS server sees the question.
 - Since 1.6.2 the tile is only added when you ask for it. On firmwares without the function for a single app, such as
   14.40, the console then registers every folder in `/user/app` again, not only the one of YT Music.
+
+## Screensaver
+
+- Its menu is a web page on port 9320 that only the console itself can open (`127.0.0.1`), not other devices in your network.
+  Changes need a header only its own page sends, and requests under a foreign host name are refused.
+- To notice that nobody is playing, a helper inside `SceShellUI` reads the controllers of the signed-in users. It only counts
+  that something was pressed, not what, and stores and sends none of it.
+- It has no connection to the Internet. The settings and a log are in `/data/screensaver`. The log names the title ids of
+  the games that were open, so have a look at it before you post it.
+- Payload and helper talk over `127.0.0.1` without a password. Other payloads on the console could show or hide the
+  screensaver, but they have full rights anyway.
+- The home screen icon is only added when you ask for it. As with YT Music, 14.40 then registers every folder in `/user/app`
+  again.

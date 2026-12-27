@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Screensaver</title>
+<link rel="icon" href="/icon.png">
+<style>
+/* No blur, shadows or transitions on purpose: the PS5 browser draws them slowly. */
+*{box-sizing:border-box}
+html{color-scheme:dark;background:#0b0d12;color:#fff;font:17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{margin:0 auto;max-width:1100px;padding:22px 26px 60px}
+button{font:inherit;color:inherit;background:#1b1f29;border:2px solid #1b1f29;border-radius:10px;padding:11px 17px;cursor:pointer;text-align:left}
+button:hover{border-color:#77839b}
+button:focus{outline:none}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button.on{border-color:#6ea8ff;background:#20304d}
+button:disabled{color:#737b8c;cursor:default;border-color:#1b1f29}
+header{display:flex;align-items:center;gap:16px;margin-bottom:6px}
+h1{font-size:27px;margin:0;flex:1}
+h2{font-size:18px;margin:28px 0 11px}
+small{color:#a8b0bf;font-size:14px;display:block}
+#play{background:#6ea8ff;border-color:#6ea8ff;color:#06101f;font-weight:600}
+#play:hover{border-color:#fff}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.themes button{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.pic{display:grid;place-items:center;width:100%;height:118px;background:#000 center/cover;font-size:34px;color:#9da3ad}
+.themes span:last-child{display:block;padding:9px 13px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:0 34px}
+.wide{display:flex;align-items:center;gap:16px;width:100%;margin-bottom:10px}
+.wide span{flex:1}
+.wide b{font-weight:inherit}
+.wide i{flex:none;width:50px;height:28px;border-radius:14px;background:#454d5e;position:relative}
+.wide i:after{content:"";position:absolute;left:4px;top:4px;width:20px;height:20px;border-radius:50%;background:#fff}
+.wide img{border-radius:12px;flex:none}
+.wide.on i{background:#6ea8ff}
+.wide.on i:after{left:26px}
+#note{position:sticky;top:0;z-index:2;background:#2a3142;border-radius:10px;padding:13px 17px;margin:12px 0}
+#note.bad{background:#5a1f28}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><img src="/icon.png" alt="" width="44" height="44"><h1 data-t="title"></h1><button id="play" data-t="preview"></button></header>
+<div id="note" role="status" hidden></div>
+<h2 data-t="theme"></h2><div id="themes" class="themes"></div>
+<h2 data-t="when"></h2><div id="minutes" class="row"></div>
+<div class="cols">
+<section><h2 data-t="oled"></h2><button id="oled" class="wide"><span data-t="oled_"></span><i></i></button></section>
+<section><h2 data-t="where"></h2><button id="videos" class="wide"><span data-t="videos"></span><i></i></button><button id="never" class="wide"><span><b></b><small></small></span><i></i></button></section>
+<section><h2 data-t="bright"></h2><div id="bright" class="row"></div></section>
+<section><h2 data-t="clock"></h2><div id="clock" class="row"></div></section>
+</div>
+<h2 data-t="tile"></h2><button id="tile" class="wide"><img src="/icon512.png" alt="" width="56" height="56"><span></span><i></i></button>
+<h2 data-t="lang"></h2><div id="lang" class="row"></div>
+<script>
+/*LANGS*/
+const THEMES=["sterne","schnee","polarlicht","gluehwuermchen","regen","glut","uhr","wechselnd"],$=i=>document.getElementById(i);
+let S=null,T=LANGS.en,hide=0;
+function note(text,bad){const n=$("note");n.textContent=text||"";n.hidden=!text;n.className=bad?"bad":"";clearTimeout(hide);if(text&&!bad)hide=setTimeout(()=>n.hidden=true,9000)}
+function choices(id,key,list,now){ // keeps the buttons that are there, so that the controller does not lose its place
+  const box=$(id);
+  list.forEach(([value,label],i)=>{
+    let b=box.children[i];
+    if(!b){b=document.createElement("button");b.type="button";box.append(b)}
+    b.textContent=label;b.onclick=()=>set(key,value);
+    b.classList.toggle("on",String(value)===String(now));b.setAttribute("aria-pressed",String(value)===String(now));
+  });
+}
+function toggle(id,on,key,a,b){const e=$(id);e.classList.toggle("on",on);e.setAttribute("aria-pressed",on);e.onclick=()=>set(key,on?b:a)}
+function show(){
+  T=LANGS[S.shown]||LANGS.en;document.documentElement.lang=S.shown;document.title=T.title;
+  document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t]);
+  const box=$("themes");
+  THEMES.forEach((name,i)=>{
+    let b=box.children[i];
+    if(!b){
+      b=document.createElement("button");b.type="button";b.append(document.createElement("span"),document.createElement("span"));
+      const p=b.firstChild;p.className="pic";
+      if(name==="uhr")p.textContent="21:45";else if(name==="wechselnd")p.textContent="?";else p.style.backgroundImage="url(/theme/"+name+".jpg)";
+      box.append(b)}
+    b.lastChild.textContent=T[name];
+    if(name==="wechselnd"){const s=document.createElement("small");s.textContent=T.wechselnd_;b.lastChild.append(s)}
+    b.onclick=()=>set("thema",name);b.classList.toggle("on",S.theme===name);b.setAttribute("aria-pressed",S.theme===name);
+  });
+  const m=[1,2,5,10,15,30,60];if(S.minutes&&!m.includes(S.minutes)){m.push(S.minutes);m.sort((a,b)=>a-b)}
+  $("minutes").replaceChildren(...[...$("minutes").children].slice(0,m.length+1));
+  choices("minutes","minuten",[...m.map(v=>[v,v+" "+T.min]),[0,T.off]],S.minutes);
+  choices("bright","helligkeit",[25,50,75,100].map(v=>[v,v+" %"]),S.brightness);
+  choices("clock","uhr",[[24,T.h24],[12,T.h12],["nein",T.none]],S.clock||"nein");
+  choices("lang","sprache",[["auto",T.auto],...Object.keys(LANGS).map(c=>[c,LANGS[c].name])],S.language||"auto");
+  toggle("oled",S.oled,"oled","ja","nein");toggle("videos",S.videos,"videos","ja","nein");
+  toggle("never",S.skipped,"spiel","nie","erlaubt");$("never").disabled=!S.title;
+  const tile=$("tile");toggle("tile",S.tile===1);tile.disabled=S.tile===2;tile.querySelector("span").textContent=S.tile===2?T.wait:S.tile===3?T.failed:T.tile_;
+  tile.onclick=async()=>{try{S=await ask(S.tile===1?"/tile/remove":"/tile/add",true);show()}catch(e){note(T.lost,true)}};
+  $("never").querySelector("b").textContent=T.never;$("never").querySelector("small").textContent=S.title||T.nogame;
+}
+async function ask(path,post){
+  const r=await fetch(path,post?{method:"POST",headers:{"X-Screensaver":"1"}}:{cache:"no-store"});
+  if(!r.ok)throw new Error(r.status);
+  return r.json();
+}
+let busy=Promise.resolve();
+function set(key,value){busy=busy.then(async()=>{try{S=await ask("/set/"+key+"/"+value,true);show();note("")}catch(e){note(/^\d/.test(e.message)?T.failed:T.lost,true)}})}
+$("play").onclick=async()=>{try{S=await ask("/preview",true);show();note(S.title?T.preview_:T.needgame)}catch(e){note(T.lost,true)}};
+async function load(){try{const had=!S;S=await ask("/state");show();if($("note").className==="bad")note("");if(had)$("play").focus()}catch(e){show2();note(T.lost,true)}}
+function show2(){if(!S){T=LANGS[(navigator.language||"").slice(0,2)]||LANGS.en;document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t])}}
+load();setInterval(load,4000);
+</script>
+</body>
+</html>
