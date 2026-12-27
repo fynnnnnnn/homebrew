@@ -70,6 +70,11 @@ About the account: this is an unofficial client, so use a second account if you 
 the console in `/data/ytmusic/auth.json`, encrypted for this console; signing out deletes it there. What that protects
 against, and what not, is in [SECURITY.md](../SECURITY.md).
 
+## Feedback
+
+Feedback is very welcome, good or bad: what you like, what annoys you, which feature you miss. Please
+[open an issue](https://github.com/fynnnnnnn/homebrew/issues/new/choose), or write to me on Discord: **`zxlx`**.
+
 ## Translations
 
 The words of the web page are in [src/web_lang.js](src/web_lang.js), the messages of the payload in

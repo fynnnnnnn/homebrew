@@ -37,6 +37,15 @@ isn't.
 - Only use these addresses. Copies elsewhere are not from me.
 - Payloads run with full rights on your console. Save your game first. Found a problem? See [SECURITY.md](SECURITY.md).
 
+## Feedback and contact
+
+Feedback is very welcome: what works, what doesn't, what is missing, or on which firmware you tried something.
+
+- **Bugs and ideas:** [open an issue](https://github.com/fynnnnnnn/homebrew/issues/new/choose), so that others can find
+  the answer too
+- **Anything else:** write to me on Discord, my name there is **`zxlx`**
+- **Security problems:** please not in public, see [SECURITY.md](SECURITY.md)
+
 ## Licence
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Bundled code keeps its own licence, listed in each project's README.
