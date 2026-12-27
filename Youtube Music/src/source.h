@@ -34,7 +34,7 @@ Song source_song(const Track &track, const std::atomic<unsigned> &generation, un
 // value itself when it can be the id of a song or list, otherwise empty
 std::string source_id(const std::string &value);
 // Reads a playlist page by page: page() gets all songs so far (false = stop). Signed in, through the account (private
-// playlists too), otherwise anonymously. name = the playlist's title.
+// playlists too), otherwise anonymously. name = the playlist's title. true with an error = only the first part is there.
 bool source_playlist(const std::string &id, std::string &name, std::string &error, const std::function<bool(const std::vector<Track> &)> &page);
 // At most 20 songs, no live streams or very long videos
 struct Found { std::string id, title, artist, thumb; };

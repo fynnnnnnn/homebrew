@@ -81,11 +81,11 @@ void open_log() {
 #endif
 }
 void start_audio() {
-    std::string info;
-    const bool ok = audio_start(info);
-    api_audio(ok, info);
-    yt::log::line("audio: %s (%s)", ok ? "ready" : "FAILED", info.c_str());
-    if (!ok) console_notify(L("YT Music: keine Tonausgabe möglich: ", "YT Music: no audio output: ") + info);
+    audio_start([](bool ok, const std::string &info) {
+        api_audio(ok, info);
+        yt::log::line("audio: %s (%s)", ok ? "ready" : "FAILED", info.c_str());
+        if (!ok) console_notify(L("YT Music: keine Tonausgabe möglich: ", "YT Music: no audio output: ") + info);
+    });
 }
 void announce() { // with autoload the network may not be up yet: wait up to a minute
     std::string ip;

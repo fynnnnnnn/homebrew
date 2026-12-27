@@ -68,23 +68,33 @@ bool play_list(const std::string &id, size_t index, bool shuffled, const Track &
     const auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
     if (id.empty()) return false;
     ListState list;
-    for (int i = 0; i < 80; i++) { // started directly, without opening its page: wait for the first songs
-        if (!list_state(id, list)) list_json(id, 0, false);
+    const bool known = list_state(id, list);
+    const ListState before = list;
+    const auto shown = [&](const Track &t) { return t.id == clicked.id; };
+    // The list the page shows is played as it is. Started from its cover it is loaded again when it is old or incomplete
+    if (!known || list.failed || clicked.id.empty() || std::none_of(list.tracks.begin(), list.tracks.end(), shown)) list_open(id, list.failed);
+    for (int i = 0; i < 80; i++) { // wait for the first songs
+        if (!list_state(id, list)) list_open(id, false);
         else if (list.done || (list.tracks.size() > index && (clicked.id.empty() || list.tracks[index].id == clicked.id))) break;
         wait(150);
     }
+    if (list.tracks.empty()) list = before; // could not be loaded now: better the old one
     if (list.tracks.empty()) return false;
     if (!clicked.id.empty() && (index >= list.tracks.size() || list.tracks[index].id != clicked.id)) {
-        const auto it = std::find_if(list.tracks.begin(), list.tracks.end(), [&](const Track &t) { return t.id == clicked.id; });
+        const auto it = std::find_if(list.tracks.begin(), list.tracks.end(), shown);
         index = std::min(index, list.tracks.size());
         if (it != list.tracks.end()) index = size_t(it - list.tracks.begin());
         else list.tracks.insert(list.tracks.begin() + long(index), clicked); // no longer in the list
     }
     const unsigned token = player::play(list.tracks, list.title, index, shuffled);
-    if (!list.done) std::thread([id, token, wait] {
-        ListState all;
-        for (int i = 0; i < 240 && list_state(id, all) && !all.done; i++) wait(500);
-        player::extend(token, all.tracks);
+    if (!list.done || list.failed) std::thread([id, token, wait] {
+        for (int again = 0; again < 5; again++) { // when it broke off, a few more tries
+            ListState all;
+            for (int i = 0; i < 240 && list_state(id, all) && !all.done; i++) wait(500);
+            if (!player::extend(token, all.tracks) || !all.failed) return;
+            wait(15000);
+            list_open(id, true);
+        }
     }).detach();
     return true;
 }
@@ -214,7 +224,7 @@ web::Reply post(const web::Request &q, bool allowed) {
 
     const auto number = [r](const char *name) { return int(yyjson_get_int(yyjson_obj_get(r, name))); };
     bool ok = false;
-    if (p == "/api/action") ok = player::action(field(r, "action", 16), number("value"));
+    if (p == "/api/action") ok = player::action(field(r, "action", 16), number("value"), id_field(r, "id"));
     else if (p == "/api/play") ok = play_song(track_field(r, "id"), field(r, "where", 8));
     else if (p == "/api/playlist") ok = play_list(id_field(r, "id"), size_t(std::max(0, number("index"))), yyjson_get_bool(yyjson_obj_get(r, "shuffle")), track_field(r, "song"));
     else if (p == "/api/access") ok = q.console && change_access(r); // a paired phone could otherwise let everyone in

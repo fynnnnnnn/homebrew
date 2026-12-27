@@ -371,11 +371,11 @@ Poll Auth::poll(const DeviceCode &code, std::string *error)
     body += "&grant_type=urn:ietf:params:oauth:grant-type:device_code";
 
     http::Response response = http::post_json(kTokenUrl, form_headers(), body);
-    if (!response.error.empty())
+    // No connection for a moment, or trouble at Google: the code is still good, so go on asking.
+    if (!response.error.empty() || response.status == 0 || response.status >= 500)
     {
-        impl_->error = response.error;
-        set_error(error, response.error);
-        return Poll::failed;
+        clear_error(error);
+        return Poll::pending;
     }
 
     yyjson_doc *doc = yyjson_read(response.body.data(), response.body.size(), 0);

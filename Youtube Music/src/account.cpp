@@ -4,6 +4,7 @@
 #include "console.h"
 #include "json.h"
 #include "lang.h"
+#include "retry.h"
 #include "yt/auth.hpp"
 #include "yt/http.hpp"
 #include "yt/log.hpp"
@@ -228,10 +229,12 @@ bool account_playlist(const std::string &token, const std::string &id, std::stri
     std::set<std::string> seen, tokens;
     std::string next;
     for (int i = 0; i < 120 && tracks.size() < 1500; i++) {
-        const auto r = i ? tv_browse(token, "continuation", next) : tv_browse(token, "browseId", "VL" + id);
+        yt::http::Response r;
+        if (i) with_retries([&] { r = tv_browse(token, "continuation", next); return r.http_ok(); });
+        else r = tv_browse(token, "browseId", "VL" + id);
         const json::Doc d(r.body);
         if (!r.http_ok() || !d.root()) {
-            if (i) break; // what is there so far still counts
+            if (i) { why = L("Die Liste ist unvollständig: Die Verbindung zu YouTube ist abgebrochen", "The list is incomplete: the connection to YouTube broke off"); return true; } // what is there so far still counts
             if (id.rfind("RD", 0) == 0) tracks = mix_tracks(token, id);
             if (!tracks.empty()) { page(tracks); return true; }
             why = r.http_ok() ? L("Ungültige Antwort von YouTube", "Invalid answer from YouTube") : failure(r);

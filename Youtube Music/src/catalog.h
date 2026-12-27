@@ -18,8 +18,9 @@ std::vector<Track> catalog_radio(const std::string &id);
 
 // A track list loads page by page in the background; list_json returns the tracks from position from on.
 std::string list_json(const std::string &id, size_t from, bool reload);
-struct ListState { std::string title; std::vector<Track> tracks; bool done = false; };
+struct ListState { std::string title; std::vector<Track> tracks; bool done = false, failed = false; }; // failed: not all songs are there
 bool list_state(const std::string &id, ListState &out);
+void list_open(const std::string &id, bool reload); // loads it unless it is there and fresh
 
 void catalog_forget_list(const std::string &id); // it changed: load it again next time
 void catalog_forget_all(); // after a change of the language

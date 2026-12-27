@@ -47,7 +47,7 @@ std::mt19937 rng{std::random_device{}()};
 
 std::atomic<unsigned> generation{1}; // goes up when the running song has to stop
 std::atomic<unsigned long long> played{0}; // frames of the current song
-std::atomic<bool> flush_wanted{false};
+std::atomic<bool> flush_wanted{false}, settings_due{false}, history_due{false};
 std::mutex file_mutex;
 
 void wait_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
@@ -102,21 +102,29 @@ std::string queue_json() {
     return s + "]";
 }
 // Copies under the lock and writes outside of it: the web page never waits for the disk.
-void save(bool with_queue) {
+void write_files(bool with_queue) {
     std::string settings, list, seen;
+    const bool with_history = history_due.exchange(false);
+    std::lock_guard<std::mutex> files(file_mutex); // first, so that an older state never overwrites a newer one
+    settings_due = false;
     {
         std::lock_guard<std::mutex> l(m);
         settings = "{\"index\":" + std::to_string(current) + ",\"pos\":" + std::to_string(played.load() / kRate) + ",\"volume\":" + std::to_string(volume) +
                    ",\"shuffle\":" + (shuffle ? "true" : "false") + ",\"repeat\":" + std::to_string(repeat) + ",\"endless\":" + (endless ? "true" : "false") +
                    ",\"notify\":" + (notify_songs ? "true" : "false") + ",\"name\":" + json_quote(list_name) + "}";
         if (with_queue) list = queue_json();
-        for (auto &t : recent) seen += (seen.empty() ? "" : ",") + track_json(t);
+        if (with_history) for (auto &t : recent) seen += (seen.empty() ? "" : ",") + track_json(t);
     }
-    std::lock_guard<std::mutex> l(file_mutex);
     if (with_queue) store_file(dir + "/queue.json", list);
     store_file(dir + "/settings.json", settings);
-    store_file(dir + "/history.json", "[" + seen + "]");
+    if (with_history) store_file(dir + "/history.json", "[" + seen + "]");
 }
+// The queue at once. The settings within a second: dragging the volume changes them ten times a second
+void save(bool with_queue) {
+    if (with_queue) write_files(true);
+    else settings_due = true;
+}
+void saver() { for (;; wait_ms(1000)) if (settings_due) write_files(false); }
 void read_tracks(const char *file, std::vector<Track> &out, size_t most) {
     const json::Doc d(load_file(dir + "/" + file));
     size_t i, n;
@@ -237,6 +245,10 @@ private:
     bool quiet = false;
     int refused = 0;
     int16_t out[1024 * 2];
+    // Pausing drops what was sent but not heard yet. So the last bit is kept, and sent once more after the pause
+    static constexpr size_t kKeep = 48000;
+    std::vector<int16_t> sent, again; // stereo, before the volume. again: up next, from again_at on
+    size_t again_at = 0;
 
     bool interrupted() const { return generation.load() != epoch; }
     void rest() {
@@ -287,6 +299,7 @@ private:
             recent.erase(std::remove_if(recent.begin(), recent.end(), [&](const Track &r) { return r.id == now.id; }), recent.end());
             recent.insert(recent.begin(), now);
             if (recent.size() > kHistoryMax) recent.pop_back();
+            history_due = true;
             error.clear();
             state = Said{"Läuft", "Playing"};
             starting = false;
@@ -301,6 +314,9 @@ private:
         released = quiet = false;
         refused = 0;
         decoder_start = 0;
+        sent.clear();
+        again.clear();
+        again_at = 0;
         saved = played / kRate;
         const auto &bytes = song.bytes;
         const ByteReader memory = [&](int64_t pos, uint8_t *to, int n) { memcpy(to, bytes.data() + pos, size_t(n)); return n; };
@@ -310,32 +326,45 @@ private:
         if (!done && song.remote) song.retry = remote_retry(*song.remote);
         return done;
     }
+    void take_back() { // before the flush of a pause
+        const size_t n = std::min(audio_unheard(), sent.size() / 2);
+        again.erase(again.begin(), again.begin() + long(again_at));
+        again.insert(again.begin(), sent.end() - long(n * 2), sent.end());
+        again_at = 0;
+        sent.resize(sent.size() - n * 2);
+        played -= n;
+    }
     bool feed(const int16_t *pcm, size_t frames) { // false = interrupted
         if (decoder_start > 0) skip = 0;
         const size_t cut = size_t(std::min<unsigned long long>(skip, frames));
         skip -= cut; pcm += cut * 2; frames -= cut;
-        while (frames) {
+        while (frames || again_at < again.size()) {
             if (interrupted()) return false;
             int loud;
             bool hold;
             { std::lock_guard<std::mutex> l(m); loud = volume; hold = paused; }
             if (hold) {
-                if (!quiet) { audio_flush(); quiet = true; idle_since = Clock::now(); }
+                if (!quiet) { take_back(); audio_flush(); quiet = true; idle_since = Clock::now(); }
                 rest();
                 wait_ms(20);
                 continue;
             }
             quiet = released = false;
-            const size_t n = std::min<size_t>(frames, 1024);
+            const bool repeated = again_at < again.size();
+            const int16_t *from = repeated ? again.data() + again_at : pcm;
+            const size_t n = std::min<size_t>(repeated ? (again.size() - again_at) / 2 : frames, 1024);
             const int gain = loud * loud; // 0..10000, sounds like an even volume scale
-            for (size_t i = 0; i < n * 2; i++) out[i] = int16_t(int(pcm[i]) * gain / 10000);
+            for (size_t i = 0; i < n * 2; i++) out[i] = int16_t(int(from[i]) * gain / 10000);
             if (!audio_write(out, n)) {
                 if (++refused == 20) { std::lock_guard<std::mutex> l(m); error = L("Kein Zugriff auf die Tonausgabe der Konsole (siehe ytmusic.log)", "No access to the console's audio output (see ytmusic.log)"); }
                 wait_ms(100);
                 continue;
             }
             if (refused) { refused = 0; std::lock_guard<std::mutex> l(m); error.clear(); }
-            pcm += n * 2; frames -= n;
+            sent.insert(sent.end(), from, from + n * 2);
+            if (sent.size() > kKeep * 4) sent.erase(sent.begin(), sent.end() - long(kKeep * 2));
+            if (repeated) again_at += n * 2;
+            else { pcm += n * 2; frames -= n; }
             const unsigned long long second = played.fetch_add(n) / kRate;
             if (second >= saved + 10) { saved = second; tries = 0; save(false); look_ahead(); }
         }
@@ -403,6 +432,7 @@ void start(const std::string &data_dir) {
     dir = data_dir;
     restore();
     std::thread([] { Playback().run(); }).detach();
+    std::thread(saver).detach();
 }
 unsigned play(const std::vector<Track> &tracks, const std::string &name, size_t index, bool shuffled) {
     unsigned token;
@@ -422,10 +452,10 @@ unsigned play(const std::vector<Track> &tracks, const std::string &name, size_t 
     save(true);
     return token;
 }
-void extend(unsigned token, const std::vector<Track> &tracks) {
+bool extend(unsigned token, const std::vector<Track> &tracks) {
     {
         std::lock_guard<std::mutex> l(m);
-        if (token != list_token) return; // something else is playing by now
+        if (token != list_token) return false;
         if (shuffle) order_pos();
         std::set<std::string> have;
         for (auto &t : queue) have.insert(t.id);
@@ -439,6 +469,7 @@ void extend(unsigned token, const std::vector<Track> &tracks) {
         queue_rev++;
     }
     save(true);
+    return true;
 }
 std::vector<Track> history() { std::lock_guard<std::mutex> l(m); return recent; }
 std::string queue_page() { std::lock_guard<std::mutex> l(m); return "{\"rev\":" + std::to_string(queue_rev) + ",\"tracks\":" + queue_json() + "}"; }
@@ -497,7 +528,15 @@ static void clear_queue() { // under m
     interrupt();
     queue_rev++;
 }
-bool action(const std::string &a, int v) {
+static size_t place_of(const std::string &id, size_t at) { // the place closest to at with this song, otherwise at
+    size_t best = at, away = queue.size();
+    for (size_t i = 0; i < queue.size(); i++) {
+        const size_t distance = i > at ? i - at : at - i;
+        if (queue[i].id == id && distance < away) { away = distance; best = i; }
+    }
+    return best;
+}
+bool action(const std::string &a, int v, const std::string &id) {
     if (a == "like") { like_current(); return true; }
     bool with_queue = false;
     {
@@ -511,14 +550,15 @@ bool action(const std::string &a, int v) {
             if (have && played.load() / kRate > 4) jump(current);
             else if (have && neighbour(-1, true, to)) jump(to);
         }
-        else if (a == "play") { if (valid) jump(size_t(v)); }
+        else if (a == "play") { if (valid) jump(id.empty() ? size_t(v) : place_of(id, size_t(v))); }
         else if (a == "seek") { if (have && v >= 0) { seek_id = queue[current].id; seek_frames = (unsigned long long)v * kRate; played = seek_frames; interrupt(); } }
         else if (a == "volume") volume = std::clamp(v, 0, 100);
         else if (a == "shuffle") { shuffle = v != 0; if (shuffle) reshuffle(); }
         else if (a == "repeat") repeat = std::clamp(v, 0, 2);
         else if (a == "endless") endless = v != 0;
         else if (a == "notify") notify_songs = v != 0;
-        else if (a == "remove") { if (valid) { remove_track(size_t(v)); with_queue = true; } }
+        else if (a == "remove") { if (valid && (id.empty() || queue[size_t(v)].id == id)) { // a second click must not hit the next song
+            remove_track(size_t(v)); with_queue = true; } }
         else if (a == "clear") { clear_queue(); with_queue = true; }
         else return false;
     }
@@ -539,5 +579,5 @@ std::string status(const std::string &extra) {
         ",\"rev\":" + std::to_string(queue_rev);
     return s + extra + "}";
 }
-void save_now() { save(true); }
+void save_now() { history_due = true; save(true); }
 } // namespace player

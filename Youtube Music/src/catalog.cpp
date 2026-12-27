@@ -5,6 +5,7 @@
 #include "json.h"
 #include "lang.h"
 #include "player.h"
+#include "retry.h"
 #include "yt/http.hpp"
 #include "yt/log.hpp"
 #include <chrono>
@@ -18,6 +19,7 @@ namespace {
 using namespace json;
 using Clock = std::chrono::steady_clock;
 constexpr auto kFresh = std::chrono::minutes(10);
+constexpr Clock::duration kFailed = std::chrono::seconds(5);
 
 // The picture that is at least want pixels wide, otherwise the largest
 std::string image(yyjson_val *holder, int want) {
@@ -274,13 +276,13 @@ void add_rows(yyjson_val *root, List &l, std::set<std::string> &seen, const std:
         l.tracks.push_back({it.id, it.title, it.sub.empty() ? artist : it.sub, it.len});
     }
 }
-bool load_remix(const std::string &id, List &l) {
+bool load_remix(const std::string &id, List &l, std::string &error) {
     const bool album = id.rfind("MPRE", 0) == 0;
     auto r = ask("browse", "\"browseId\":\"" + (album ? id : "VL" + id) + "\"");
     std::set<std::string> seen;
     for (int i = 0; i < 20; i++) {
         const Doc d(r.body);
-        if (!r.http_ok() || !d.root()) break;
+        if (!r.http_ok() || !d.root()) { if (i) error = L("Die Liste ist unvollständig: Die Verbindung zu YouTube ist abgebrochen", "The list is incomplete: the connection to YouTube broke off"); break; }
         std::string artist;
         if (yyjson_val *h = i ? nullptr : first(d.root(), "musicResponsiveHeaderRenderer")) {
             artist = text(yyjson_obj_get(h, "straplineTextOne"));
@@ -298,29 +300,30 @@ bool load_remix(const std::string &id, List &l) {
         add_rows(body, l, seen, artist);
         const std::string next = continuation(body);
         if (next.empty() || album) break;
-        r = ask("browse", "\"continuation\":" + json_quote(next));
+        with_retries([&] { r = ask("browse", "\"continuation\":" + json_quote(next)); return r.http_ok(); });
     }
     std::lock_guard<std::mutex> g(l.m);
     return !l.tracks.empty();
 }
 void load_list(std::string id, std::shared_ptr<List> l) {
-    bool ok = id != "LM" && load_remix(id, *l);
     std::string name, error;
+    bool ok = id != "LM" && load_remix(id, *l, error);
     if (!ok && id.rfind("MPRE", 0) != 0) // own, private lists: through the account
         ok = source_playlist(id, name, error, [&](const std::vector<Track> &t) { std::lock_guard<std::mutex> g(l->m); l->tracks = t; return true; });
     std::lock_guard<std::mutex> g(l->m);
     if (l->title.empty()) l->title = id == "LM" ? std::string(L("Songs, die ich mag", "Liked Music")) : name;
-    if (!ok) l->error = error.empty() ? L("Diese Liste konnte nicht geladen werden", "This list could not be loaded") : error;
+    l->error = ok || !error.empty() ? error : L("Diese Liste konnte nicht geladen werden", "This list could not be loaded");
     l->done = true;
     l->when = Clock::now();
-    yt::log::line("list: %zu songs%s", l->tracks.size(), ok ? "" : " (failed)");
+    yt::log::line("list: %zu songs%s", l->tracks.size(), !ok ? " (failed)" : l->error.empty() ? "" : " (incomplete)");
 }
 std::shared_ptr<List> open_list(const std::string &id, bool reload) {
     std::lock_guard<std::mutex> g(lists_mutex);
     auto &l = lists[id];
     if (l) {
         std::lock_guard<std::mutex> h(l->m);
-        if (!l->done || (!reload && l->error.empty() && Clock::now() - l->when < kFresh)) return l;
+        // a failed one is served for a moment too, or nobody would ever see why it failed
+        if (!l->done || (!reload && Clock::now() - l->when < (l->error.empty() ? Clock::duration(kFresh) : kFailed))) return l;
     }
     l = std::make_shared<List>();
     auto result = l;
@@ -332,6 +335,11 @@ std::shared_ptr<List> open_list(const std::string &id, bool reload) {
         lists.erase(old);
     }
     return result;
+}
+std::shared_ptr<List> known_list(const std::string &id) {
+    std::lock_guard<std::mutex> g(lists_mutex);
+    const auto it = lists.find(id);
+    return it == lists.end() ? nullptr : it->second;
 }
 } // namespace
 
@@ -457,7 +465,8 @@ std::vector<Track> catalog_radio(const std::string &id) {
     return out;
 }
 std::string list_json(const std::string &id, size_t from, bool reload) {
-    auto l = open_list(id, reload);
+    auto l = from && !reload ? known_list(id) : nullptr; // whoever is reading it gets the rest of the same list
+    if (!l) l = open_list(id, reload);
     std::lock_guard<std::mutex> g(l->m);
     std::string s = "{\"id\":" + json_quote(id) + ",\"title\":" + json_quote(l->title) + ",\"sub\":" + json_quote(l->sub) + ",\"thumb\":" + json_quote(l->thumb) +
         ",\"artist\":" + json_quote(l->artist) + ",\"artist_id\":" + json_quote(l->artist_id.rfind("UC", 0) == 0 ? l->artist_id : "") +
@@ -466,12 +475,13 @@ std::string list_json(const std::string &id, size_t from, bool reload) {
     return s + "]}";
 }
 bool list_state(const std::string &id, ListState &out) {
-    std::shared_ptr<List> l;
-    { std::lock_guard<std::mutex> g(lists_mutex); const auto it = lists.find(id); if (it == lists.end()) return false; l = it->second; }
+    const auto l = known_list(id);
+    if (!l) return false;
     std::lock_guard<std::mutex> g(l->m);
-    out = {l->title, l->tracks, l->done};
+    out = {l->title, l->tracks, l->done, !l->error.empty()};
     return true;
 }
+void list_open(const std::string &id, bool reload) { open_list(id, reload); }
 void catalog_forget_list(const std::string &id) {
     std::lock_guard<std::mutex> g(lists_mutex);
     lists.erase(id);

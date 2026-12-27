@@ -227,7 +227,7 @@ function askCode(problem){const p=$("pair");if(p.hidden){T=LANGS[(navigator.lang
   if(problem){p.querySelector(".bad").textContent=problem;const i=p.querySelector("input");i.focus();i.select();}}
 async function get(u){const r=await fetch(u);if(r.status===401)askCode();if(!r.ok)throw new Error(r.status);return r.json();}
 async function post(path,body){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-YTMusic":"1"},body:JSON.stringify(body||{})});poll();return r.ok;}catch(e){return false;}}
-const act=(action,value)=>post("/api/action",{action,value:value|0});
+const act=(action,value,id)=>post("/api/action",{action,value:value|0,...(id&&{id})});
 function soon(id,title,artist){if(!S)return;S={...S,id,title,artist,pos:0,len:0,paused:false,starting:true};posAt=Date.now();bar();}
 async function start_(sent){if(!await sent){lost=true;bar();}}
 const add=(t,where)=>{if(where==="now")soon(t.id,t.title,t.sub||"");const sent=post("/api/play",{id:t.id,title:t.title,artist:t.sub||"",length:t.len||"",where});if(where==="now")start_(sent);else sent.then(ok=>toast(ok?(where==="next"?T.nextup:T.added):T.failed));return sent;};
@@ -335,24 +335,26 @@ async function search(mine,q,f){f=f||"";$("q").value=q;const c=chips([["","songs
 async function list(mine,id){
   const tracks=[],head=el("div",{cls:"info"}),body=rows(tracks,(t,i)=>trackRow(t,()=>playList(id,i,t),tools({id:t[0],title:t[1],sub:t[2],len:t[3]})));
   const wrap=el("div",{cls:"list"},head,body);let p=pages.get("list:"+id),shown="";fill(wrap);
-  const draw=()=>{const key=[p.title,p.sub,tracks.length>0,p.done].join("|");if(key!==shown){shown=key;
+  const again=()=>{pages.delete("list:"+id);get("/api/list?id="+enc(id)+"&reload=1").then(()=>render()).catch(()=>toast(T.failed));};
+  const draw=()=>{const key=[p.title,p.sub,tracks.length>0,p.done,p.error].join("|");if(key!==shown){shown=key;
       const art=id==="LM"?el("span",{cls:"pic liked"},svg("like")):pic(p.thumb||(tracks[0]&&thumb(tracks[0][0])),400);
       tint(p.thumb||(tracks[0]&&thumb(tracks[0][0])));head.replaceChildren(art,el("h1",null,p.title||"…"),p.artist?el("div",{cls:"a"},p.artist_id?el("button",{cls:"link","data-tip":T.artist,on:()=>go("page",p.artist_id)},p.artist):p.artist):"",el("div",{cls:"a"},p.sub||""),el("div",{cls:"a",id:"count"}),
+        p.done&&p.error&&tracks.length?el("p",{cls:"rights"},p.error+". ",el("button",{cls:"link",on:again},T.retry)):"",
         tracks.length?el("div",{cls:"acts"},el("button",{cls:"solid",on:()=>playList(id,0,tracks[0])},svg("play"),T.play),el("button",{cls:"soft",on:()=>playList(id,0,null,true)},svg("shuffle"),T.shuffle)):"");}
     $("count").textContent=tracks.length?tracks.length+(p.done?" ":"+ ")+T.count:"";
-    if(p.done&&!tracks.length)body.replaceChildren(note(p.error||T.none,()=>{pages.delete("list:"+id);get("/api/list?id="+enc(id)+"&reload=1").then(()=>render());}));else body.refresh();};
+    if(p.done&&!tracks.length)body.replaceChildren(note(p.error||T.none,again));else body.refresh();};
   /* A list seen before shows at once; when that was a while ago, the PS5 is asked whether it has changed */
   if(p){tracks.push(...p.tracks);draw();restore();if(Date.now()-p.at<120000)return;p.at=Date.now();
     try{const now=[];let n;for(;;){n=await get("/api/list?id="+enc(id)+"&from="+now.length);now.push(...n.tracks);if(n.done)break;await new Promise(r=>setTimeout(r,500));if(mine!==serial){p.at=0;return;}}
-      if(!now.length)return;const same=now.length===tracks.length&&now.every((t,i)=>t[0]===tracks[i][0]);p={...n,tracks:now,at:Date.now()};pages.set("list:"+id,p);
+      if(!now.length||(n.error&&now.length<tracks.length)){p.at=0;return;}const same=now.length===tracks.length&&now.every((t,i)=>t[0]===tracks[i][0]);p={...n,tracks:now,at:Date.now()};pages.set("list:"+id,p);
       if(mine===serial&&!same){tracks.splice(0,tracks.length,...now);draw();body.reset();}}catch(e){p.at=0;}return;}
   const bones=skelRows(12);head.replaceChildren(el("div",{cls:"skel"},el("span",{cls:"pic"}),bone("75%",22,"0 auto 12px"),bone("45%",12,"0 auto")));body.append(bones);
   try{for(;;){const n=await get("/api/list?id="+enc(id)+"&from="+tracks.length);if(mine!==serial)return;tracks.push(...n.tracks);p=n;if(tracks.length||p.done)bones.remove();if(tracks.length||p.done)draw();if(p.done)break;await new Promise(r=>setTimeout(r,350));if(mine!==serial)return;}
-    if(tracks.length)pages.set("list:"+id,{...p,tracks,at:Date.now()});restore();}catch(e){if(mine===serial)fill(note(T.failed,()=>render()));}}
+    if(tracks.length&&!p.error)pages.set("list:"+id,{...p,tracks,at:Date.now()});restore();}catch(e){if(mine===serial)fill(note(T.failed,()=>render()));}}
 let queueBox=null;
 async function loadQueue(){if(!S||queue.rev===S.rev)return;try{queue=await get("/api/queue");}catch(e){return;}if(where()[0]==="queue")render();}
 function showQueue(){const tracks=queue.tracks;if(queue.rev<0)return fill(skelRows(12));if(!tracks.length)return fill(note(T.empty));
-  const box=rows(tracks,(t,i)=>trackRow(t,()=>{soon(t[0],t[1],t[2]);act("play",i);},[ib("remove",()=>act("remove",i))]));
+  const box=rows(tracks,(t,i)=>trackRow(t,()=>{soon(t[0],t[1],t[2]);act("play",i,t[0]);},[ib("remove",async e=>{const b=e.currentTarget;b.disabled=true;if(!await act("remove",i,t[0]))b.disabled=false;})]));
   fill(el("div",{cls:"list"},el("div",{cls:"info",id:"playing"}),el("div",{style:"flex:1;min-width:0"},el("div",{cls:"head"},el("h2",null,(S&&S.name)||T.queue,el("small",null,tracks.length+" "+T.count)),el("button",{cls:"pill",on:()=>act("clear")},T.clear)),box)));playing();box.refresh();
   if(!queueBox&&S&&S.index>5)view_.scrollTop=box.offsetTop+S.index*ROW-200;queueBox=box;}
 function playing(){const i=$("playing");if(!i||!S)return;const key=[S.id,S.shuffle,S.repeat].join();if(i.dataset.key===key)return;i.dataset.key=key;const song={id:S.id,title:S.title,sub:S.artist};

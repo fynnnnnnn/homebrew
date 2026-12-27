@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
@@ -114,7 +115,7 @@ void* Host::heartbeat(void* self) {
     return nullptr;
 }
 
-static int shell_pid() {
+int shell_pid(long* age_s) {
     int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
     std::size_t n = 0;
     if (sysctl(mib, 4, nullptr, &n, nullptr, 0) || !n) return -1;
@@ -125,7 +126,10 @@ static int shell_pid() {
         for (std::size_t i = 0; i + sizeof(kinfo_proc) <= n;) {
             auto* p = reinterpret_cast<kinfo_proc*>(data + i);
             if (p->ki_structsize < int(sizeof(kinfo_proc))) break;
-            if (!std::strcmp(p->ki_comm, "SceShellUI")) pid = p->ki_pid;
+            if (!std::strcmp(p->ki_comm, "SceShellUI")) {
+                pid = p->ki_pid;
+                if (age_s) *age_s = long(time(nullptr) - p->ki_start.tv_sec);
+            }
             i += std::size_t(p->ki_structsize);
         }
     std::free(data);
@@ -138,8 +142,9 @@ bool Host::start(std::string& info) {
     std::uint32_t sdk = 0;
     std::size_t n = sizeof sdk;
     sysctlbyname("kern.sdk_version", &sdk, &n, nullptr, 0);
-    const int pid = shell_pid();
+    pid = shell_pid();
     request.token = (now_ms() << 16) ^ std::uint64_t(getpid());
+    request.fresh = 0;
     unsigned found = 0;
     for (unsigned i = 0; i < FnCount; ++i) {
         std::uint32_t handle = 0;
@@ -162,14 +167,20 @@ bool Host::start(std::string& info) {
     for (unsigned i = AudioOpen; i <= AudioInit; ++i)
         if (pid <= 0 || !request.fn[i]) { info += "; sceAudioOut is missing"; return false; }
     pthread_t t;
-    pthread_create(&t, nullptr, wav_server, this);
-    pthread_detach(t);
+    if (!serving) {
+        pthread_create(&t, nullptr, wav_server, this);
+        pthread_detach(t);
+        serving = true;
+    }
     if (!write_file(dir, "request.bin", request) || !write_file(dir, "heartbeat.bin", Heartbeat{request.token, now_ms()})) {
         info += "; cannot write to " + std::string(dir);
         return false;
     }
-    pthread_create(&t, nullptr, heartbeat, this);
-    pthread_detach(t);
+    if (!beating) {
+        pthread_create(&t, nullptr, heartbeat, this);
+        pthread_detach(t);
+        beating = true;
+    }
     // A worker of this build that lost its host answers within about a quarter of a second: nothing to load then.
     char claim[160], name[48];
     std::snprintf(name, sizeof name, "claim-%016llx", (unsigned long long)request.token);

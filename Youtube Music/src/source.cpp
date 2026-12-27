@@ -5,6 +5,7 @@
 #include "curl_pool.h"
 #include "json.h"
 #include "lang.h"
+#include "retry.h"
 #include "yt/decipher.hpp"
 #include "yt/innertube.hpp"
 #include "yt/log.hpp"
@@ -344,7 +345,7 @@ bool source_playlist(const std::string &id, std::string &name, std::string &erro
     name.clear();
     if (const std::string token = account_token(); !token.empty()) {
         std::string why;
-        if (account_playlist(token, id, name, why, page)) return true;
+        if (account_playlist(token, id, name, why, page)) { error = why; return true; }
         yt::log::line("playlist through the account failed (%s): anonymous", why.c_str());
     }
     name = public_playlist_name(id);
@@ -355,8 +356,9 @@ bool source_playlist(const std::string &id, std::string &name, std::string &erro
     std::string next;
     for (int i = 0; i < 20 && tracks.size() < 1000; i++) {
         yt::FeedPage part;
-        if (!y.playlist(id, &part, next)) {
-            if (tracks.empty()) error = part.error.empty() ? L("YouTube hat die Playlist nicht geliefert", "YouTube did not return the playlist") : part.error;
+        const auto fetch = [&] { part = {}; return y.playlist(id, &part, next); };
+        if (!(i ? with_retries(fetch) : fetch())) {
+            error = !tracks.empty() ? std::string(L("Die Liste ist unvollständig: Die Verbindung zu YouTube ist abgebrochen", "The list is incomplete: the connection to YouTube broke off")) : L("YouTube hat die Playlist nicht geliefert", "YouTube did not return the playlist") + (part.error.empty() ? "" : " (" + part.error + ")");
             return !tracks.empty();
         }
         const size_t before = tracks.size();
