@@ -21,6 +21,7 @@
 #include <ps5/nid.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/user.h>
@@ -401,6 +402,7 @@ static void note_speed() {
 }
 
 int main() {
+    syscall(SYS_thr_set_name, -1, "Screensaver.elf"); // for the list of processes, or it is just "payload.elf". Payload Manager only lists names with .elf
     signal(SIGPIPE, SIG_IGN); // the PC may stop listening to the log at any time
     seconds();
     const int control = take_over();
