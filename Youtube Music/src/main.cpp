@@ -20,6 +20,8 @@
 #include <thread>
 #ifndef VI_YTM_HOST
 #include <ps5/kernel.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -100,6 +102,9 @@ void load_first_pages() { // ready before anyone looks
 } // namespace
 
 int main() {
+#ifndef VI_YTM_HOST
+    syscall(SYS_thr_set_name, -1, "YT Music.elf"); // for the list of processes, or it is just "payload.elf". Payload Manager only lists names with .elf
+#endif
     net_init();
     make_dir(kData);
     api_start(kData);
