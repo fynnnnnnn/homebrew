@@ -5,14 +5,14 @@
     {
       "id": "screensaver",
       "name": "Screensaver",
-      "filename": "screensaver_v1.1.0.elf",
-      "url": "https://github.com/fynnnnnnn/homebrew/releases/download/screensaver-v1.1.0/screensaver_v1.1.0.elf",
+      "filename": "screensaver_v1.1.1.elf",
+      "url": "https://github.com/fynnnnnnn/homebrew/releases/download/screensaver-v1.1.1/screensaver_v1.1.1.elf",
       "source": "https://github.com/fynnnnnnn/homebrew/tree/main/Screensaver",
       "description": "Moving pictures or a clock over a running game or the home menu when nobody has touched a controller for a while. Seven themes in 4K, OLED mode, can mute the console, menu in eight languages. No kstuff or ShadowMount needed. Tested on FW 14.40. Save your game before the first start.",
       "last_update": "2026-12-27",
-      "version": "v1.1.0",
+      "version": "v1.1.1",
       "category": "Utilities & Tools",
-      "checksum": "dc52566dc7ca749af9028985ae713a2d5a588f7938c5cf3e578c529ebc122313",
+      "checksum": "e6153c5ee84e060ce395b7cb43c2907fad53fdb6804a72f9630626faeee11304",
       "author": "fynnnnnnn",
       "details_url": "https://raw.githubusercontent.com/fynnnnnnn/homebrew/main/Screensaver/README.md",
       "icon_key": "7490c17302859b459efbf03c14cd63996e2840e3024283173d9c084e706a6a63"

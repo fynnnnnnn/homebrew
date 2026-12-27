@@ -40,7 +40,7 @@ checksum in `SHA256SUMS`.
 <!-- releases -->
 | Payload | Newest version | Download | All versions |
 |---|---|---|---|
-| Screensaver | [v1.1.0](https://github.com/fynnnnnnn/homebrew/releases/tag/screensaver-v1.1.0) | [`screensaver_v1.1.0.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/screensaver-v1.1.0/screensaver_v1.1.0.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=screensaver) |
+| Screensaver | [v1.1.1](https://github.com/fynnnnnnn/homebrew/releases/tag/screensaver-v1.1.1) | [`screensaver_v1.1.1.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/screensaver-v1.1.1/screensaver_v1.1.1.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=screensaver) |
 | YT Music | [v1.6.3](https://github.com/fynnnnnnn/homebrew/releases/tag/ytmusic-v1.6.3) | [`ytmusic_v1.6.3.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/ytmusic-v1.6.3/ytmusic_v1.6.3.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=ytmusic) |
 <!-- /releases -->
 
