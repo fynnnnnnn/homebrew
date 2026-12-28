@@ -16,6 +16,7 @@
 
 #include "third_party/yyjson/yyjson.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>
@@ -208,16 +209,17 @@ struct Auth::Impl
     std::string refresh_token;
     std::string client_id;
     std::string client_secret;
-    bool identity_tried = false;
+    bool identity_known = false; // the pair is the live one, not the fallback
+    std::chrono::steady_clock::time_point identity_next{};
     bool saved = false; // the sign-in is on disk, so it survives a restart
 
-    // Fetches the TV page and its bundle once; falls back to the last known
-    // pair. Cached for the process lifetime.
+    // Fetches the TV page and its bundle until that has worked once. Until then
+    // the last known pair is used, and the page is asked again after a while.
     void ensure_identity()
     {
-        if (identity_tried)
+        const auto now = std::chrono::steady_clock::now();
+        if (identity_known || now < identity_next)
             return;
-        identity_tried = true;
 
         const auto page = http::get(kDevicePageUrl, {{"User-Agent", kTvUserAgent}}, 20);
         if (page.http_ok())
@@ -227,11 +229,12 @@ struct Auth::Impl
             {
                 const auto bundle = http::get(bundle_url, {{"User-Agent", kTvUserAgent}}, 30);
                 if (bundle.http_ok())
-                    (void)client_identity(bundle.body, &client_id, &client_secret);
+                    identity_known = client_identity(bundle.body, &client_id, &client_secret);
             }
         }
-        if (client_id.empty() || client_secret.empty())
+        if (!identity_known)
         {
+            identity_next = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             client_id = kFallbackClientId;
             client_secret = kFallbackClientSecret;
         }
@@ -316,8 +319,10 @@ DeviceCode Auth::begin()
     DeviceCode code;
 
     impl_->ensure_identity();
+    code.client_id = impl_->client_id;
+    code.client_secret = impl_->client_secret;
     std::string body = "client_id=";
-    body += impl_->client_id;
+    body += code.client_id;
     body += "&scope=";
     body += kScopeEncoded;
 
@@ -361,11 +366,10 @@ DeviceCode Auth::begin()
 
 Poll Auth::poll(const DeviceCode &code, std::string *error)
 {
-    impl_->ensure_identity();
     std::string body = "client_id=";
-    body += impl_->client_id;
+    body += code.client_id;
     body += "&client_secret=";
-    body += impl_->client_secret;
+    body += code.client_secret;
     body += "&device_code=";
     body += url_encode_form(code.device_code);
     body += "&grant_type=urn:ietf:params:oauth:grant-type:device_code";
@@ -511,7 +515,9 @@ bool Auth::refresh(std::string *error)
         // answering 401 - and dropping the grant there would force a re-link
         // on an account the server never rejected. A transport failure or a
         // temporary refusal keeps the token too and only reports the error.
-        if (code == "invalid_grant")
+        // With the fallback pair the refusal may be about the pair: the sign-in
+        // stays, and the next try has the live pair.
+        if (code == "invalid_grant" && impl_->identity_known)
         {
             if (!impl_->token_path.empty())
                 std::remove(impl_->token_path.c_str());

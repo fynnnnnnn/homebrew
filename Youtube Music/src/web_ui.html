@@ -336,10 +336,10 @@ async function list(mine,id){
   const tracks=[],head=el("div",{cls:"info"}),body=rows(tracks,(t,i)=>trackRow(t,()=>playList(id,i,t),tools({id:t[0],title:t[1],sub:t[2],len:t[3]})));
   const wrap=el("div",{cls:"list"},head,body);let p=pages.get("list:"+id),shown="";fill(wrap);
   const again=()=>{pages.delete("list:"+id);get("/api/list?id="+enc(id)+"&reload=1").then(()=>render()).catch(()=>toast(T.failed));};
-  const draw=()=>{const key=[p.title,p.sub,tracks.length>0,p.done,p.error].join("|");if(key!==shown){shown=key;
+  const draw=()=>{const key=[p.title,p.sub,tracks.length>0,p.done,p.error,p.note].join("|");if(key!==shown){shown=key;
       const art=id==="LM"?el("span",{cls:"pic liked"},svg("like")):pic(p.thumb||(tracks[0]&&thumb(tracks[0][0])),400);
       tint(p.thumb||(tracks[0]&&thumb(tracks[0][0])));head.replaceChildren(art,el("h1",null,p.title||"…"),p.artist?el("div",{cls:"a"},p.artist_id?el("button",{cls:"link","data-tip":T.artist,on:()=>go("page",p.artist_id)},p.artist):p.artist):"",el("div",{cls:"a"},p.sub||""),el("div",{cls:"a",id:"count"}),
-        p.done&&p.error&&tracks.length?el("p",{cls:"rights"},p.error+". ",el("button",{cls:"link",on:again},T.retry)):"",
+        p.done&&p.error&&tracks.length?el("p",{cls:"rights"},p.error+". ",el("button",{cls:"link",on:again},T.retry)):p.done&&p.note?el("p",{cls:"rights"},p.note+"."):"",
         tracks.length?el("div",{cls:"acts"},el("button",{cls:"solid",on:()=>playList(id,0,tracks[0])},svg("play"),T.play),el("button",{cls:"soft",on:()=>playList(id,0,null,true)},svg("shuffle"),T.shuffle)):"");}
     $("count").textContent=tracks.length?tracks.length+(p.done?" ":"+ ")+T.count:"";
     if(p.done&&!tracks.length)body.replaceChildren(note(p.error||T.none,again));else body.refresh();};

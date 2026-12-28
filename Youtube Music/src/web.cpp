@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "web.h"
+#include "json.h"
 #include "net_compat.h"
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 #include <thread>
 
 namespace {
-constexpr int kClients = 32;
+using Clock = std::chrono::steady_clock;
+constexpr int kClients = 32, kPerDevice = 12, kConsole = 16; // at once; browsers open six. The console has places of its own
+constexpr auto kReadTime = std::chrono::seconds(5), kSendTime = std::chrono::seconds(30); // for the whole request and the whole answer
 constexpr size_t kHeadMax = 16384, kBodyMax = 8192;
 
 std::string lower(std::string s) { for (char &c : s) c = char(tolower((unsigned char)c)); return s; }
@@ -21,8 +25,9 @@ std::string url_decode(const std::string &s) {
     }
     return o;
 }
-bool send_all(int fd, const char *p, size_t n) {
+bool send_all(int fd, const char *p, size_t n, Clock::time_point until) {
     while (n) {
+        if (Clock::now() >= until) return false;
         const auto k = send(fd, p, n, MSG_NOSIGNAL);
         if (k <= 0) return false;
         p += k; n -= size_t(k);
@@ -34,20 +39,38 @@ void send_reply(int fd, const web::Reply &r) {
         "\r\nConnection: close\r\nCache-Control: " + r.cache + "\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n";
     if (!r.cookie.empty()) head += "Set-Cookie: " + r.cookie + "; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict\r\n";
     head += "\r\n";
-    if (send_all(fd, head.data(), head.size())) send_all(fd, r.body.data(), r.body.size());
+    sock_timeout(fd, 5);
+    const auto until = Clock::now() + kSendTime;
+    if (send_all(fd, head.data(), head.size(), until)) send_all(fd, r.body.data(), r.body.size(), until);
 }
 // The console's own browser: it comes from 127.x, or from the console's own network address
-bool from_console(int fd, const std::string &host) {
+bool from_console(int fd, unsigned from) {
 #ifdef VI_YTM_HOST
     (void)fd;
-    return host.rfind("127.0.0.1", 0) == 0; // PC test: any other name plays the phone
+    return ntohl(from) == INADDR_LOOPBACK; // PC test: 127.0.0.2 and so on play other devices
 #else
-    (void)host;
-    sockaddr_in a{}, me{};
-    socklen_compat n = sizeof a, k = sizeof me;
-    if (getpeername(fd, (sockaddr *)&a, &n) || a.sin_family != AF_INET) return false;
-    return ntohl(a.sin_addr.s_addr) >> 24 == 127 || (!getsockname(fd, (sockaddr *)&me, &k) && a.sin_addr.s_addr == me.sin_addr.s_addr);
+    sockaddr_in me{};
+    socklen_compat n = sizeof me;
+    return ntohl(from) >> 24 == 127 || (!getsockname(fd, (sockaddr *)&me, &n) && from == me.sin_addr.s_addr);
 #endif
+}
+// Who is connected right now, so that a single device cannot take all places
+std::mutex clients_mutex;
+std::map<unsigned, int> clients; // address -> connections; 0 = the console itself
+int others = 0;
+bool enter(unsigned who) {
+    std::lock_guard<std::mutex> l(clients_mutex);
+    const auto it = clients.find(who);
+    const int now = it == clients.end() ? 0 : it->second;
+    if (who ? others >= kClients || now >= kPerDevice : now >= kConsole) return false;
+    clients[who]++;
+    if (who) others++;
+    return true;
+}
+void leave(unsigned who) {
+    std::lock_guard<std::mutex> l(clients_mutex);
+    if (!--clients[who]) clients.erase(who);
+    if (who) others--;
 }
 // Only addresses of the home network may be in the Host line. Otherwise any web site could point its own name at the
 // console (DNS rebinding) and then control this app from the browser of someone on the same network.
@@ -60,17 +83,21 @@ bool own_host(std::string h) {
     return h.find('.') == std::string::npos || (h.size() > 6 && h.compare(h.size() - 6, 6, ".local") == 0); // "localhost", "ps5", "ps5.local"
 }
 
-bool read_more(int fd, std::string &to) {
+bool read_more(int fd, std::string &to, Clock::time_point until) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count();
+    if (left <= 0) return false;
+    sock_timeout(fd, int(left / 1000) + 1);
     char b[2048];
     const auto n = recv(fd, b, sizeof b, 0);
     if (n <= 0) return false;
     to.append(b, size_t(n));
     return true;
 }
-void handle(int fd, const std::function<web::Reply(const web::Request &)> &answer) {
+void handle(int fd, unsigned from, bool console, const std::function<web::Reply(const web::Request &)> &answer) {
+    const auto until = Clock::now() + kReadTime;
     std::string raw;
     size_t end;
-    while ((end = raw.find("\r\n\r\n")) == std::string::npos) if (raw.size() > kHeadMax || !read_more(fd, raw)) return;
+    while ((end = raw.find("\r\n\r\n")) == std::string::npos) if (raw.size() > kHeadMax || !read_more(fd, raw, until)) return;
 
     const size_t line = raw.find("\r\n"), a = raw.find(' '), z = a == std::string::npos ? a : raw.find(' ', a + 1);
     if (z == std::string::npos || z > line) return;
@@ -95,13 +122,17 @@ void handle(int fd, const std::function<web::Reply(const web::Request &)> &answe
         else if (name == "host") host = lower(value);
     }
     const bool known_host = own_host(host);
-    q.console = known_host && from_console(fd, host);
+    q.from = from;
+    q.console = known_host && console;
+#ifdef VI_YTM_HOST
+    q.console = q.console && host.rfind("127.0.0.1", 0) == 0; // PC test: any other name plays a phone too
+#endif
     if (method == "GET") return send_reply(fd, known_host ? answer(q) : web::Reply{403, "unknown host name, use the console's IP address"});
     if (method != "POST") return send_reply(fd, {405, "method not allowed"});
     if (length > kBodyMax) return send_reply(fd, {413, "too large"});
     q.post = true;
     q.body = raw.substr(end + 4);
-    while (q.body.size() < length) if (!read_more(fd, q.body)) return;
+    while (q.body.size() < length) if (!read_more(fd, q.body, until)) return;
     q.body.resize(length);
     send_reply(fd, own_page && known_host ? answer(q) : web::Reply{403, "header required"}); // only after reading everything, or the answer gets lost
 }
@@ -111,7 +142,7 @@ namespace web {
 std::string Request::arg(const std::string &name, size_t most) const {
     for (size_t p = 0; p < query.size();) {
         const size_t end = std::min(query.find('&', p), query.size()), eq = query.find('=', p);
-        if (eq < end && query.compare(p, eq - p, name) == 0) return url_decode(query.substr(eq + 1, end - eq - 1)).substr(0, most);
+        if (eq < end && query.compare(p, eq - p, name) == 0) return utf8(url_decode(query.substr(eq + 1, end - eq - 1)), most);
         p = end + 1;
     }
     return {};
@@ -147,13 +178,16 @@ std::string lan_ip() { // a "connected" UDP socket reveals the address, nothing 
     return text;
 }
 void serve(int listening, const std::function<Reply(const Request &)> &answer) {
-    static std::atomic<int> clients{0};
     for (;;) {
-        const int fd = (int)accept(listening, nullptr, nullptr);
+        sockaddr_in a{};
+        socklen_compat n = sizeof a;
+        const int fd = (int)accept(listening, (sockaddr *)&a, &n);
         if (fd < 0) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }
-        if (clients >= kClients) { sock_close(fd); continue; }
-        clients++;
-        std::thread([fd, &answer] { sock_timeout(fd, 5); handle(fd, answer); sock_close(fd); clients--; }).detach();
+        const unsigned from = a.sin_addr.s_addr;
+        const bool console = from_console(fd, from);
+        const unsigned who = console ? 0 : from;
+        if (!enter(who)) { sock_close(fd); continue; }
+        std::thread([=, &answer] { handle(fd, from, console, answer); sock_close(fd); leave(who); }).detach();
     }
 }
 } // namespace web

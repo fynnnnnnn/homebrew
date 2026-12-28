@@ -80,6 +80,7 @@ CURLcode get_range(const std::string &url, long long first, long long last, Tran
     curl_easy_setopt(c, CURLOPT_RANGE, range.c_str());
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, 3L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 8L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
@@ -354,7 +355,7 @@ bool source_playlist(const std::string &id, std::string &name, std::string &erro
     std::vector<Track> tracks;
     std::set<std::string> seen, tokens;
     std::string next;
-    for (int i = 0; i < 20 && tracks.size() < 1000; i++) {
+    for (int i = 0; i < kListPages && tracks.size() <= kListMax; i++) {
         yt::FeedPage part;
         const auto fetch = [&] { part = {}; return y.playlist(id, &part, next); };
         if (!(i ? with_retries(fetch) : fetch())) {

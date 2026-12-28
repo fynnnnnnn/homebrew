@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <mutex>
 
 namespace {
@@ -13,8 +14,20 @@ using Clock = std::chrono::steady_clock;
 std::mutex m;
 std::string path, key, code; // key: 32 hex digits, the same for all paired devices
 bool needed = true;
-int wrong = 0;
-Clock::time_point locked_until;
+struct Tries {
+    int wrong = 0;
+    Clock::time_point locked_until{};
+    int wait() const { const auto now = Clock::now(); return now < locked_until ? int(std::chrono::duration_cast<std::chrono::seconds>(locked_until - now).count()) + 1 : 0; }
+    int fail(int free) { // after that many wrong ones 30 seconds, doubled each time up to an hour
+        if (++wrong % free) return 0;
+        const int s = std::min(3600, 30 << std::min(7, wrong / free - 1));
+        locked_until = Clock::now() + std::chrono::seconds(s);
+        return s;
+    }
+};
+std::map<unsigned, Tries> tries; // by device
+Tries all_tries; // someone could have many addresses: a million codes cannot be tried like this either
+constexpr int kFree = 5, kFreeAll = 50;
 
 std::string new_key() {
     unsigned char b[16];
@@ -73,12 +86,12 @@ bool access_forget_devices() {
     return save() && !key.empty();
 }
 std::string access_code() { std::lock_guard<std::mutex> l(m); return code; }
-int access_pair(const std::string &given, std::string &cookie) {
+int access_pair(const std::string &given, unsigned from, std::string &cookie) {
     std::lock_guard<std::mutex> l(m);
-    const auto now = Clock::now();
-    if (now < locked_until) return int(std::chrono::duration_cast<std::chrono::seconds>(locked_until - now).count()) + 1;
-    if (!key.empty() && same(given, code)) { wrong = 0; cookie = key; return 0; }
-    // Five free attempts, then 30 seconds, doubled each time up to an hour: a million codes cannot be tried like this
-    if (++wrong % 5 == 0) { const int wait = std::min(3600, 30 << std::min(7, wrong / 5 - 1)); locked_until = now + std::chrono::seconds(wait); return wait; }
-    return -1;
+    if (tries.size() > 256) tries.clear();
+    Tries &mine = tries[from];
+    if (const int wait = std::max(mine.wait(), all_tries.wait())) return wait;
+    if (!key.empty() && same(given, code)) { tries.erase(from); all_tries = {}; cookie = key; return 0; }
+    const int wait = std::max(mine.fail(kFree), all_tries.fail(kFreeAll));
+    return wait ? wait : -1;
 }

@@ -73,7 +73,7 @@ Your YouTube account and playlists stay as they are; to end the app's access to 
 | "YouTube asks for a sign-in on your Internet connection" | Settings → Sign in with YouTube, and enter the code on your phone |
 | The search finds nothing | The app asks your router for YouTube's addresses, because a jailbreak DNS often blocks them. It finds the router by itself; if that fails, write its address into `/data/ytmusic/dns.txt`. The PS5's own DNS setting stays as it is |
 | "No audio output" | Note the message, and get `/data/ytmusic/ytmusic.log` and `/data/ytmusic/shell/worker.log` over FTP |
-| Fewer liked songs than on YouTube | YouTube leaves some liked entries out, for example unavailable ones |
+| Fewer liked songs than on YouTube | YouTube leaves some liked entries out, for example unavailable ones. Lists are loaded up to 2,000 songs; the page says so when one is longer |
 
 About the account: this is an unofficial client, and signing in gives it full access to your YouTube account, so use a second
 account if you want to be safe. The sign-in is stored on the console in `/data/ytmusic/auth.json`, always encrypted for this

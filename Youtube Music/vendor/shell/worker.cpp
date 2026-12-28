@@ -259,7 +259,7 @@ static bool adopt() {
 
 // The host this worker belongs to is alive. After a long pause of the whole console (rest mode) it can look dead at first.
 static bool host_alive(Heartbeat& h) {
-    return read_file(worker_dir, "heartbeat.bin", h) && h.token == request.token && now_ms() <= h.at_ms + 3000;
+    return read_file(worker_dir, "heartbeat.bin", h) && h.token == request.token && now_ms() <= h.at_ms + fresh_ms;
 }
 
 extern "C" __attribute__((visibility("default"))) void* elf_main(void*) {
@@ -284,10 +284,10 @@ extern "C" __attribute__((visibility("default"))) void* elf_main(void*) {
             checked = now;
             Heartbeat h;
             // ponytail: a hiccup (busy console, a failed read) must not kill the audio for good:
-            // only 10 s without a fresh heartbeat means the host is gone.
+            // only gone_ms without a fresh heartbeat means the host is gone.
             if (host_alive(h)) seen = now;
             else if (h.token != request.token && adopt()) { seen = now; frames = 0; published = 0; }
-            else if (now - seen > 10000) {
+            else if (now - seen > gone_ms) {
                 stop_all();
                 note("HOST gone; idle");
                 // stay mapped (ShellUI may still call back into this code) and wait for the next host, or the same one again
@@ -302,14 +302,14 @@ extern "C" __attribute__((visibility("default"))) void* elf_main(void*) {
                 status.seq = c.seq;
                 note("COMMAND seq=%llu action=%d ownership=%d", (unsigned long long)c.seq, c.action, c.ownership);
                 start(c.action, c.ownership);
-                frames = 0;
+                frames = published = 0;
             }
         }
         if (status.playing && port >= 0) {
             if (status.action == Pcm) { pcm_receive(); pcm_take(pcm); }
             else tone(pcm);
             const int rc = api.output(port, pcm);
-            if (rc < 0) { status.rc_output = rc; note("AUDIO output rc=%08x", rc); stop_all(); }
+            if (rc < 0) { status.rc_output = rc; note("AUDIO output rc=%08x", rc); stop_all(); published = 0; }
             // Output may return at once: pace by deadline (as librespot-ps5 does).
             if (!frames) start_ms = now_ms();
             frames += grain;
@@ -320,7 +320,7 @@ extern "C" __attribute__((visibility("default"))) void* elf_main(void*) {
         } else {
             usleep(20000);
         }
-        if (now - published >= 500) {
+        if (!published || (status.playing && now - published >= beat_ms)) { // at once after a change, and never while idle
             published = now;
             status.at_ms = now;
             write_file(worker_dir, "status.bin", status);

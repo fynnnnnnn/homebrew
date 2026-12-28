@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // After miami-ytradio. YouTube accepts this kind of sign-in only from its TV client, whose pages consist of tiles.
 #include "account.h"
+#include "catalog.h"
 #include "console.h"
 #include "json.h"
 #include "lang.h"
@@ -127,8 +128,14 @@ void sign_in(unsigned mine) {
         {
             std::lock_guard<std::mutex> a(auth_mutex);
             answer = auth->poll(device, &why);
-            if (answer == yt::Poll::done) { bearer = auth->access_token(); bearer_since = Clock::now(); done = signed_in_state(); warn_if_not_saved(done); }
+            if (answer == yt::Poll::done) {
+                bool wanted;
+                { std::lock_guard<std::mutex> l(state_mutex); wanted = flow == mine; }
+                if (!wanted) return auth->sign_out(); // signed out while Google was answering: do not store it after all
+                bearer = auth->access_token(); bearer_since = Clock::now(); done = signed_in_state(); warn_if_not_saved(done);
+            }
         }
+        if (answer == yt::Poll::done) catalog_forget_account(); // before the page hears of it and asks for the home page again
         std::lock_guard<std::mutex> l(state_mutex);
         if (flow != mine) return;
         switch (answer) {
@@ -158,16 +165,19 @@ std::string account_json() {
     return std::string("{\"signed_in\":") + (signed_in ? "true" : "false") + ",\"state\":" + json_quote(state.text()) + ",\"code\":" + json_quote(code) +
         ",\"url\":" + json_quote(url) + ",\"error\":" + json_quote(error) + "}";
 }
+bool account_signed_in() { std::lock_guard<std::mutex> l(state_mutex); return signed_in; }
 void account_login() {
     std::lock_guard<std::mutex> l(state_mutex);
     show(Said{"Code wird bei Google angefordert", "Asking Google for a code"});
     std::thread(sign_in, ++flow).detach();
 }
 void account_logout() {
-    { std::lock_guard<std::mutex> a(auth_mutex); if (auth) auth->sign_out(); bearer.clear(); }
+    { std::lock_guard<std::mutex> l(state_mutex); flow++; } // first: a sign-in that is just being finished is dropped
     {
+        std::lock_guard<std::mutex> a(auth_mutex);
+        if (auth) auth->sign_out();
+        bearer.clear();
         std::lock_guard<std::mutex> l(state_mutex);
-        flow++;
         signed_in = false;
         show(Said{"Nicht angemeldet", "Signed out"});
     }
@@ -228,7 +238,7 @@ bool account_playlist(const std::string &token, const std::string &id, std::stri
     std::vector<Track> tracks;
     std::set<std::string> seen, tokens;
     std::string next;
-    for (int i = 0; i < 120 && tracks.size() < 1500; i++) {
+    for (int i = 0; i < kListPages && tracks.size() <= kListMax; i++) {
         yt::http::Response r;
         if (i) with_retries([&] { r = tv_browse(token, "continuation", next); return r.http_ok(); });
         else r = tv_browse(token, "browseId", "VL" + id);

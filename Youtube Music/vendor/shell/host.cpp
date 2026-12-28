@@ -110,7 +110,7 @@ void* Host::heartbeat(void* self) {
     auto* host = static_cast<Host*>(self);
     while (!host->quitting) {
         write_file(dir, "heartbeat.bin", Heartbeat{host->request.token, now_ms()});
-        usleep(500000);
+        for (std::uint64_t t = 0; t < beat_ms && !host->quitting; t += 250) usleep(250000);
     }
     return nullptr;
 }
@@ -218,7 +218,7 @@ void Host::command(int action, int ownership) {
 }
 
 bool Host::status(Status& out) const {
-    return read_file(dir, "status.bin", out) && out.token == request.token && now_ms() <= out.at_ms + 3000;
+    return read_file(dir, "status.bin", out) && out.token == request.token && now_ms() <= out.at_ms + fresh_ms;
 }
 
 int Host::connect_pcm() const {

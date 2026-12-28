@@ -20,6 +20,7 @@ struct DeviceCode
     std::string verification_url; // QR target, verbatim from the response
     int interval_s = 5;           // polling interval
     std::string error;            // empty = usable
+    std::string client_id, client_secret; // the code belongs to this client: poll() has to name the same one
     bool ok() const
     {
         return error.empty();

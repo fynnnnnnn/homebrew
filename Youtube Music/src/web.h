@@ -10,6 +10,7 @@ struct Request {
     std::string path, query; // "/api/list" and "id=...&from=0"
     std::string cookies, body;
     bool console = false; // from the console's own browser
+    unsigned from = 0;    // the device's IPv4 address
     std::string arg(const std::string &name, size_t most) const; // a value from the query, decoded
 };
 struct Reply {

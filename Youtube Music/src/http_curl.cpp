@@ -129,7 +129,8 @@ Response perform(const Request &request)
 
     (void)curl_easy_setopt(handle, CURLOPT_URL, request.url.c_str());
     (void)curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    (void)curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
+    (void)curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, request.follow ? 1L : 0L);
+    (void)curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     (void)curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
     (void)curl_easy_setopt(handle, CURLOPT_TIMEOUT, timeout);
     (void)curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, timeout);

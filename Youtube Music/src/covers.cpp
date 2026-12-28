@@ -106,6 +106,7 @@ Data cover_get(const std::string &address, int size) {
         q.url = url;
         q.timeout_s = 8;
         q.max_bytes = 1024 * 1024;
+        q.follow = false; // allowed() only knows this address
         const auto r = yt::http::perform(q);
         if (r.http_ok() && r.body.size() > 100) { d = std::make_shared<const std::string>(r.body); store_file(path, *d); }
     }

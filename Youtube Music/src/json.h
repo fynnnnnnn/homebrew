@@ -8,6 +8,8 @@
 #include <vector>
 
 std::string json_quote(const std::string &s);
+// At most this many bytes, never half a character. Broken bytes are left out: the reader refuses a whole file for one.
+std::string utf8(const std::string &s, size_t most = std::string::npos);
 
 namespace json {
 struct Doc { // a parsed text, freed at the end of the scope; root() is null when it was not JSON

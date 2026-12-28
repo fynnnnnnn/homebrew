@@ -32,7 +32,7 @@ web::Reply json_reply(const std::string &body) { return {200, body, "application
 web::Reply html_reply(const std::string &body) { return {200, body, "text/html; charset=utf-8"}; }
 const char *yes_no(bool b) { return b ? "true" : "false"; }
 
-std::string field(yyjson_val *o, const char *name, size_t most) { return json::str(yyjson_obj_get(o, name)).substr(0, most); }
+std::string field(yyjson_val *o, const char *name, size_t most) { return utf8(json::str(yyjson_obj_get(o, name)), most); }
 std::string id_field(yyjson_val *o, const char *name) { return source_id(field(o, name, 161)); }
 bool is_song(const std::string &id) { return id.size() == 11; }
 Track track_field(yyjson_val *o, const char *id) { return {id_field(o, id), field(o, "title", 200), field(o, "artist", 200), field(o, "length", 12)}; }
@@ -62,11 +62,18 @@ void probe_network() {
         busy = false;
     }).detach();
 }
+// What to play was chosen last. A list that is still loading must not replace a song chosen after it
+std::mutex choice_mutex;
+unsigned choice = 0;
+unsigned new_choice() { std::lock_guard<std::mutex> l(choice_mutex); return ++choice; }
+bool still_chosen(unsigned mine) { std::lock_guard<std::mutex> l(choice_mutex); return choice == mine; }
+
 // Puts a list into the queue, from index on. If it is still loading, the rest follows.
 // clicked: the song the page showed at index. The list may have changed since, so this song counts, not the number.
 bool play_list(const std::string &id, size_t index, bool shuffled, const Track &clicked) {
     const auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
     if (id.empty()) return false;
+    const unsigned mine = new_choice();
     ListState list;
     const bool known = list_state(id, list);
     const ListState before = list;
@@ -74,6 +81,7 @@ bool play_list(const std::string &id, size_t index, bool shuffled, const Track &
     // The list the page shows is played as it is. Started from its cover it is loaded again when it is old or incomplete
     if (!known || list.failed || clicked.id.empty() || std::none_of(list.tracks.begin(), list.tracks.end(), shown)) list_open(id, list.failed);
     for (int i = 0; i < 80; i++) { // wait for the first songs
+        if (!still_chosen(mine)) return true;
         if (!list_state(id, list)) list_open(id, false);
         else if (list.done || (list.tracks.size() > index && (clicked.id.empty() || list.tracks[index].id == clicked.id))) break;
         wait(150);
@@ -86,11 +94,16 @@ bool play_list(const std::string &id, size_t index, bool shuffled, const Track &
         if (it != list.tracks.end()) index = size_t(it - list.tracks.begin());
         else list.tracks.insert(list.tracks.begin() + long(index), clicked); // no longer in the list
     }
-    const unsigned token = player::play(list.tracks, list.title, index, shuffled);
+    unsigned token;
+    {
+        std::lock_guard<std::mutex> l(choice_mutex);
+        if (choice != mine) return true;
+        token = player::play(list.tracks, list.title, index, shuffled);
+    }
     if (!list.done || list.failed) std::thread([id, token, wait] {
         for (int again = 0; again < 5; again++) { // when it broke off, a few more tries
             ListState all;
-            for (int i = 0; i < 240 && list_state(id, all) && !all.done; i++) wait(500);
+            for (int i = 0; i < 1200 && list_state(id, all) && !all.done; i++) wait(500);
             if (!player::extend(token, all.tracks) || !all.failed) return;
             wait(15000);
             list_open(id, true);
@@ -153,9 +166,9 @@ web::Reply get(const web::Request &q, bool allowed) {
     return {404, "not found"};
 }
 
-web::Reply pair(yyjson_val *r) {
+web::Reply pair(yyjson_val *r, unsigned from) {
     std::string key;
-    const int wait = access_pair(field(r, "code", 12), key);
+    const int wait = access_pair(field(r, "code", 12), from, key);
     if (wait) return json_reply("{\"ok\":false,\"wait\":" + std::to_string(std::max(0, wait)) + "}");
     web::Reply reply = json_reply("{\"ok\":true}");
     reply.cookie = "ytmusic=" + key;
@@ -209,22 +222,27 @@ bool choose_language(const std::string &code) {
 }
 bool play_song(const Track &t, const std::string &where) {
     if (!is_song(t.id)) return false;
-    player::add(t, where == "next" ? player::Where::next : where == "end" ? player::Where::end : player::Where::now);
-    return true;
+    if (where == "next" || where == "end") return player::add(t, where == "next" ? player::Where::next : player::Where::end);
+    new_choice();
+    return player::add(t, player::Where::now);
 }
 web::Reply post(const web::Request &q, bool allowed) {
     const std::string &p = q.path;
     const json::Doc d(q.body);
     yyjson_val *r = d.root();
     if (!r) return {400, "invalid JSON"};
-    if (p == "/api/pair") return pair(r);
+    if (p == "/api/pair") return pair(r, q.from);
     if (!allowed) return kNotPaired;
     if (p == "/api/addto") return add_to_playlist(r);
     if (p == "/api/remove" && q.console && yyjson_get_bool(yyjson_obj_get(r, "sure"))) return remove_all(); // not from a phone
 
     const auto number = [r](const char *name) { return int(yyjson_get_int(yyjson_obj_get(r, name))); };
     bool ok = false;
-    if (p == "/api/action") ok = player::action(field(r, "action", 16), number("value"), id_field(r, "id"));
+    if (p == "/api/action") {
+        const std::string what = field(r, "action", 16);
+        if (what == "play" || what == "clear") new_choice();
+        ok = player::action(what, number("value"), id_field(r, "id"));
+    }
     else if (p == "/api/play") ok = play_song(track_field(r, "id"), field(r, "where", 8));
     else if (p == "/api/playlist") ok = play_list(id_field(r, "id"), size_t(std::max(0, number("index"))), yyjson_get_bool(yyjson_obj_get(r, "shuffle")), track_field(r, "song"));
     else if (p == "/api/access") ok = q.console && change_access(r); // a paired phone could otherwise let everyone in

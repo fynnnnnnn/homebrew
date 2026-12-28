@@ -8,6 +8,7 @@
 #include "retry.h"
 #include "yt/http.hpp"
 #include "yt/log.hpp"
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -182,6 +183,8 @@ std::string to_json(const std::vector<Shelf> &shelves) {
 std::mutex page_mutex;
 struct Page { std::string json; Clock::time_point when; };
 std::map<std::string, Page> pages;
+unsigned pages_age = 0; // goes up when all of them became wrong: a page that was being made meanwhile is wrong too
+unsigned current_age() { std::lock_guard<std::mutex> l(page_mutex); return pages_age; }
 // What is known is always served at once. When it is old, one caller also has it fetched again in the background.
 // build() makes the answer and calls remember() when it is worth keeping.
 std::string cached(const std::string &key, const std::function<std::string()> &build) {
@@ -200,8 +203,9 @@ std::string cached(const std::string &key, const std::function<std::string()> &b
     std::thread(build).detach();
     return known;
 }
-void remember(const std::string &key, const std::string &json) {
+void remember(const std::string &key, const std::string &json, unsigned age) { // age: when the work on it began
     std::lock_guard<std::mutex> l(page_mutex);
+    if (age != pages_age) return;
     if (pages.size() > 40) { // the oldest page goes
         auto old = pages.begin();
         for (auto it = pages.begin(); it != pages.end(); ++it) if (it->second.when < old->second.when) old = it;
@@ -262,7 +266,7 @@ struct List {
     std::mutex m;
     std::string title, sub, thumb, error, artist, artist_id; // the artist only for albums
     std::vector<Track> tracks;
-    bool done = false;
+    bool done = false, cut = false; // cut: longer than kListMax
     Clock::time_point when = Clock::now();
 };
 std::mutex lists_mutex;
@@ -273,14 +277,15 @@ void add_rows(yyjson_val *root, List &l, std::set<std::string> &seen, const std:
     for (auto &e : all(root, {"musicResponsiveListItemRenderer"})) {
         const Item it = row(e.second);
         if (it.type != "song" || !seen.insert(it.id).second) continue;
+        if (l.tracks.size() >= kListMax) { l.cut = true; return; }
         l.tracks.push_back({it.id, it.title, it.sub.empty() ? artist : it.sub, it.len});
     }
 }
 bool load_remix(const std::string &id, List &l, std::string &error) {
     const bool album = id.rfind("MPRE", 0) == 0;
     auto r = ask("browse", "\"browseId\":\"" + (album ? id : "VL" + id) + "\"");
-    std::set<std::string> seen;
-    for (int i = 0; i < 20; i++) {
+    std::set<std::string> seen, tokens;
+    for (int i = 0; i < kListPages; i++) {
         const Doc d(r.body);
         if (!r.http_ok() || !d.root()) { if (i) error = L("Die Liste ist unvollständig: Die Verbindung zu YouTube ist abgebrochen", "The list is incomplete: the connection to YouTube broke off"); break; }
         std::string artist;
@@ -299,7 +304,8 @@ bool load_remix(const std::string &id, List &l, std::string &error) {
         if (!body) break;
         add_rows(body, l, seen, artist);
         const std::string next = continuation(body);
-        if (next.empty() || album) break;
+        if (next.empty() || album || !tokens.insert(next).second) break;
+        { std::lock_guard<std::mutex> g(l.m); if (l.cut) break; }
         with_retries([&] { r = ask("browse", "\"continuation\":" + json_quote(next)); return r.http_ok(); });
     }
     std::lock_guard<std::mutex> g(l.m);
@@ -309,7 +315,12 @@ void load_list(std::string id, std::shared_ptr<List> l) {
     std::string name, error;
     bool ok = id != "LM" && load_remix(id, *l, error);
     if (!ok && id.rfind("MPRE", 0) != 0) // own, private lists: through the account
-        ok = source_playlist(id, name, error, [&](const std::vector<Track> &t) { std::lock_guard<std::mutex> g(l->m); l->tracks = t; return true; });
+        ok = source_playlist(id, name, error, [&](const std::vector<Track> &t) {
+            std::lock_guard<std::mutex> g(l->m);
+            l->cut = t.size() > kListMax;
+            l->tracks.assign(t.begin(), t.begin() + long(std::min(t.size(), kListMax)));
+            return !l->cut;
+        });
     std::lock_guard<std::mutex> g(l->m);
     if (l->title.empty()) l->title = id == "LM" ? std::string(L("Songs, die ich mag", "Liked Music")) : name;
     l->error = ok || !error.empty() ? error : L("Diese Liste konnte nicht geladen werden", "This list could not be loaded");
@@ -344,6 +355,7 @@ std::shared_ptr<List> known_list(const std::string &id) {
 } // namespace
 
 static std::string build_page(const std::string &key, const std::string &id, const std::string &params) {
+    const unsigned age = current_age();
     std::string title, sub, thumb, error;
     const bool signed_in = !account_token().empty();
     bool local = false; // no personal shelves: the page starts with what this console played, see catalog_page
@@ -376,7 +388,7 @@ static std::string build_page(const std::string &key, const std::string &id, con
     if (!shelves.empty()) error.clear();
     const std::string json = std::string("{\"local\":") + (local ? "true" : "false") + ",\"title\":" + json_quote(title) + ",\"sub\":" + json_quote(sub) + ",\"thumb\":" + json_quote(thumb) + ",\"error\":" + json_quote(error) + ",\"shelves\":" + to_json(shelves) + "}";
     if (!shelves.empty()) {
-        remember(key, json);
+        if (!local || !account_signed_in()) remember(key, json, age); // without the personal part only until the account answers again
         std::vector<std::string> small, large; // what the first screen shows
         for (auto &h : shelves) for (size_t i = 0; i < h.items.size() && i < (shelves.size() == 1 ? 40u : 7u); i++) (h.kind == "songs" ? small : large).push_back(h.items[i].thumb);
         covers_prefetch(large, 226);
@@ -400,6 +412,7 @@ std::string catalog_page(const std::string &id, const std::string &params) {
     return json;
 }
 static std::string build_search(const std::string &key, const std::string &query, const std::string &filter) {
+    const unsigned age = current_age();
     const char *kind = filter == "albums" ? "IY" : filter == "artists" ? "Ig" : filter == "playlists" ? "Io" : "II";
     const auto r = ask("search", "\"query\":" + json_quote(query) + ",\"params\":\"EgWKAQ" + kind + "AWoMEA4QChADEAQQCRAF\"");
     std::string error;
@@ -415,7 +428,7 @@ static std::string build_search(const std::string &key, const std::string &query
     if (s.items.empty() && filter.empty()) for (auto &f : source_search(query, error)) s.items.push_back({"song", f.id, "", f.title, f.artist, f.thumb, ""});
     if (s.items.empty()) return "{\"error\":" + json_quote(error.empty() ? L("Keine Treffer", "No results") : error) + ",\"shelves\":[]}";
     const std::string json = "{\"error\":\"\",\"shelves\":" + to_json(std::vector<Shelf>{s}) + "}";
-    remember(key, json);
+    remember(key, json, age);
     return json;
 }
 std::string catalog_search(const std::string &query, const std::string &filter, bool &found) {
@@ -424,6 +437,7 @@ std::string catalog_search(const std::string &query, const std::string &filter, 
     return json;
 }
 static std::string build_artists(const std::string &key, const std::string &video) {
+    const unsigned age = current_age();
     const auto r = ask("next", "\"videoId\":" + json_quote(video) + ",\"isAudioOnly\":true");
     const Doc d(r.body);
     std::set<std::string> seen;
@@ -442,7 +456,7 @@ static std::string build_artists(const std::string &key, const std::string &vide
         break;
     }
     json = "[" + json + "]";
-    if (!seen.empty()) remember(key, json);
+    if (!seen.empty()) remember(key, json, age);
     return json;
 }
 std::string catalog_artists(const std::string &video) {
@@ -470,7 +484,7 @@ std::string list_json(const std::string &id, size_t from, bool reload) {
     std::lock_guard<std::mutex> g(l->m);
     std::string s = "{\"id\":" + json_quote(id) + ",\"title\":" + json_quote(l->title) + ",\"sub\":" + json_quote(l->sub) + ",\"thumb\":" + json_quote(l->thumb) +
         ",\"artist\":" + json_quote(l->artist) + ",\"artist_id\":" + json_quote(l->artist_id.rfind("UC", 0) == 0 ? l->artist_id : "") +
-        ",\"error\":" + json_quote(l->error) + ",\"done\":" + (l->done ? "true" : "false") + ",\"from\":" + std::to_string(from) + ",\"tracks\":[";
+        ",\"error\":" + json_quote(l->error) + ",\"note\":" + json_quote(l->cut ? L("Nur die ersten 2000 Songs werden geladen", "Only the first 2000 songs are loaded") : "") + ",\"done\":" + (l->done ? "true" : "false") + ",\"from\":" + std::to_string(from) + ",\"tracks\":[";
     for (size_t i = from; i < l->tracks.size(); i++) s += (i > from ? "," : "") + track_json(l->tracks[i]);
     return s + "]}";
 }
@@ -487,12 +501,13 @@ void catalog_forget_list(const std::string &id) {
     lists.erase(id);
 }
 void catalog_forget_all() {
-    { std::lock_guard<std::mutex> l(page_mutex); pages.clear(); }
+    { std::lock_guard<std::mutex> l(page_mutex); pages_age++; pages.clear(); }
     std::lock_guard<std::mutex> g(lists_mutex);
     lists.clear();
 }
 void catalog_forget_account() {
     std::lock_guard<std::mutex> l(page_mutex);
+    pages_age++;
     for (auto it = pages.begin(); it != pages.end();) it = it->first.rfind("home|", 0) == 0 || it->first.rfind("library", 0) == 0 ? pages.erase(it) : std::next(it);
     std::lock_guard<std::mutex> g(lists_mutex);
     lists.clear();

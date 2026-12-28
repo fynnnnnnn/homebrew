@@ -13,6 +13,8 @@ constexpr const char* dir = "/data/ytmusic/shell";
 constexpr const char* worker_dir = "/user/data/ytmusic/shell"; // ShellUI sees /data as /user/data
 constexpr std::uint16_t wav_port = 39578, pcm_port = 39579;
 constexpr std::uint64_t magic = 0x3253484c4b5a4e31ULL;
+// Both sides write to the SSD to say that they are there, all day long: so rarely, and with patience
+constexpr std::uint64_t beat_ms = 5000, fresh_ms = 12000, gone_ms = 20000;
 constexpr unsigned rate = 48000, grain = 1024; // S16 stereo frames per sceAudioOutOutput
 
 enum Fn : unsigned {

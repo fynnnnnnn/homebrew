@@ -13,7 +13,8 @@ bool extend(unsigned token, const std::vector<Track> &tracks); // false = someth
 std::vector<Track> history(); // recently played, newest first
 std::string queue_page();     // the queue as JSON
 enum class Where { now, next, end };
-void add(const Track &track, Where where);
+// In a full queue the songs played longest ago make room. false = none was played yet, so there is no room at the end
+bool add(const Track &track, Where where);
 // next prev pause resume seek volume shuffle repeat endless notify play remove clear like. false = unknown
 // id: the song the page showed at that place of the queue (play, remove). The queue may have changed since.
 bool action(const std::string &name, int value, const std::string &id = {});

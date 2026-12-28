@@ -12,7 +12,7 @@ extern "C" {
 #include <vector>
 
 namespace {
-constexpr int kRate = 48000, kIoBuffer = 32768;
+constexpr int kRate = 48000, kIoBuffer = 32768, kBroken = 50; // kBroken: packets in a row, about a second
 
 struct Input { int64_t size; const ByteReader &read; int64_t pos = 0; };
 int read_input(void *opaque, uint8_t *out, int n) {
@@ -40,7 +40,7 @@ struct Decoder {
     SwrContext *resampler = nullptr;
     AVFrame *frame = av_frame_alloc();
     AVPacket *packet = av_packet_alloc();
-    int stream = -1;
+    int stream = -1, channels = 0, format = 0;
     bool stopped = false; // by the sink
 
     ~Decoder() {
@@ -68,6 +68,8 @@ struct Decoder {
         if ((rc = avcodec_parameters_to_context(codec, file->streams[stream]->codecpar)) < 0) return rc;
         codec->thread_count = 1;
         if ((rc = avcodec_open2(codec, kind, nullptr)) < 0) return rc;
+        channels = codec->ch_layout.nb_channels;
+        format = codec->sample_fmt;
         const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
         rc = swr_alloc_set_opts2(&resampler, &stereo, AV_SAMPLE_FMT_S16, kRate, &codec->ch_layout, codec->sample_fmt, codec->sample_rate, 0, nullptr);
         return rc < 0 ? rc : swr_init(resampler);
@@ -82,6 +84,7 @@ struct Decoder {
         int rc = avcodec_send_packet(codec, p);
         if (rc < 0) return rc;
         while ((rc = avcodec_receive_frame(codec, frame)) >= 0) {
+            if (frame->ch_layout.nb_channels < channels || frame->format != format) { av_frame_unref(frame); return AVERROR_INVALIDDATA; } // after a broken packet: the resampler would read past it
             const int room = swr_get_out_samples(resampler, frame->nb_samples);
             if (room < 0) return room;
             pcm.resize(size_t(room) * 2);
@@ -94,14 +97,17 @@ struct Decoder {
         return rc == AVERROR(EAGAIN) || rc == AVERROR_EOF ? 0 : rc;
     }
     int play(const PcmSink &sink) {
-        int rc;
+        int rc, broken = 0;
         while ((rc = av_read_frame(file, packet)) >= 0) {
-            const int done = packet->stream_index == stream ? decode(packet, sink) : 0;
+            const bool ours = packet->stream_index == stream;
+            const int done = ours ? decode(packet, sink) : 0;
             av_packet_unref(packet);
+            if (done < 0 && !stopped && done != AVERROR(ENOMEM) && ++broken < kBroken) continue; // a moment is missing, the song goes on
             if (done < 0) return done;
+            if (ours) broken = 0;
         }
         if (rc != AVERROR_EOF) return rc;
-        if ((rc = decode(nullptr, sink)) < 0) return rc;
+        if ((rc = decode(nullptr, sink)) < 0 && stopped) return rc;
         // What the resampler still holds, or the last moment of the song would be cut off
         while (swr_get_delay(resampler, kRate) > 0) {
             pcm.resize(4096);

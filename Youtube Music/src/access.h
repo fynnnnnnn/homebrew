@@ -8,4 +8,5 @@ bool access_need(bool on);                        // false: could not be saved
 bool access_forget_devices();                     // every device has to enter a (new) code again
 std::string access_code();                        // six digits, new at every start
 // 0: right, and cookie is the value to set. -1: wrong. Above 0: too many attempts, seconds to wait
-int access_pair(const std::string &code, std::string &cookie);
+// Counted for each device (from: its address), so that nobody can lock the others out
+int access_pair(const std::string &code, unsigned from, std::string &cookie);

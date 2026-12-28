@@ -9,6 +9,7 @@
 void account_init(const std::string &token_path);
 // {"signed_in": true, "state": "...", "code": "...", "url": "...", "error": "..."}, without the token
 std::string account_json();
+bool account_signed_in();
 void account_login(); // in the background; account_json() then shows the code and where to type it
 // Only forgets the account here. It is not revoked at Google: it belongs to "YouTube on TV", so that could also sign out
 // the user's TVs.

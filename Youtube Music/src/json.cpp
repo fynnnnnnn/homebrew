@@ -13,6 +13,22 @@ std::string json_quote(const std::string &s) {
     return o + '"';
 }
 
+std::string utf8(const std::string &s, size_t most) {
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        const auto byte = [&](size_t k) { return (unsigned char)(i + k < s.size() ? s[i + k] : 0); };
+        const unsigned char c = byte(0), d = byte(1);
+        const size_t n = c < 0x80 ? 1 : c < 0xc2 ? 0 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : c < 0xf5 ? 4 : 0;
+        bool good = n && !(c == 0xe0 && d < 0xa0) && !(c == 0xed && d >= 0xa0) && !(c == 0xf0 && d < 0x90) && !(c == 0xf4 && d >= 0x90);
+        for (size_t k = 1; k < n; k++) good = good && (byte(k) & 0xc0) == 0x80;
+        if (!good) { i++; continue; }
+        if (o.size() + n > most) break;
+        o.append(s, i, n);
+        i += n;
+    }
+    return o;
+}
+
 namespace json {
 yyjson_val *at(yyjson_val *v, std::initializer_list<const char *> keys) {
     for (const char *k : keys) { if (!v) return nullptr; v = yyjson_obj_get(v, k); }

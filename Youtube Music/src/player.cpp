@@ -23,7 +23,7 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr unsigned kRate = 48000;
-constexpr size_t kQueueMax = 2000, kHistoryMax = 30;
+constexpr size_t kQueueMax = kListMax, kHistoryMax = 30;
 enum Repeat { off = 0, all = 1, one = 2 };
 
 std::mutex m; // protects everything down to the blank line
@@ -33,6 +33,7 @@ size_t current = 0;
 long queue_rev = 1;
 bool paused = true, shuffle = false, endless = true, notify_songs = true;
 unsigned list_token = 0; // which list is in the queue right now
+std::set<std::string> dropped; // songs taken out of it: the rest of a list that is still loading must not bring them back
 std::vector<Track> recent; // recently played, newest first
 int repeat = off, volume = 100, failures = 0;
 std::string list_name, error, dir;
@@ -90,6 +91,27 @@ void insert_track(size_t at, const Track &t) { // at is always behind the curren
     queue.insert(queue.begin() + long(at), t);
     if (shuffle) for (size_t &k : order) if (k >= at) k++;
 }
+void remove_track(size_t at) {
+    const bool playing = at == current;
+    if (shuffle) order_pos();
+    dropped.insert(queue[at].id);
+    queue.erase(queue.begin() + long(at));
+    order.erase(std::remove(order.begin(), order.end(), at), order.end());
+    for (size_t &k : order) if (k > at) k--;
+    if (current > at) current--;
+    if (current >= queue.size()) { current = 0; if (playing) paused = true; }
+    if (playing) { seek_id.clear(); played = 0; interrupt(); }
+    queue_rev++;
+}
+// Room for n more songs: the ones played longest ago go. When none was played yet, with force the last one goes
+bool make_room(size_t n, bool force) {
+    while (queue.size() + n > kQueueMax) {
+        const bool any_played = shuffle ? order_pos() > 0 : current > 0;
+        if (!any_played && (!force || queue.size() < 2)) return false;
+        remove_track(any_played ? (shuffle ? order.front() : 0) : shuffle ? order.back() : queue.size() - 1);
+    }
+    return true;
+}
 bool plays_last() { size_t to; return endless && repeat == off && current < queue.size() && !neighbour(+1, false, to); }
 
 // ---------------------------------------------------------------- saved between starts
@@ -126,7 +148,14 @@ void save(bool with_queue) {
 }
 void saver() { for (;; wait_ms(1000)) if (settings_due) write_files(false); }
 void read_tracks(const char *file, std::vector<Track> &out, size_t most) {
-    const json::Doc d(load_file(dir + "/" + file));
+    const std::string path = dir + "/" + file, text = load_file(path);
+    if (text.empty()) return;
+    const json::Doc d(utf8(text)); // up to 1.6.4 a long title could end in half a character
+    if (!yyjson_is_arr(d.root())) { // not overwritten with the next song
+        yt::log::line("%s cannot be read, kept as %s.broken", file, file);
+        replace_file(path, path + ".broken");
+        return;
+    }
     size_t i, n;
     yyjson_val *v;
     yyjson_arr_foreach(d.root(), i, n, v) {
@@ -141,7 +170,7 @@ void restore() {
     read_tracks("queue.json", queue, kQueueMax);
     read_tracks("history.json", recent, kHistoryMax);
     state = queue.empty() ? Said{"Bereit", "Ready"} : Said{"Pausiert", "Paused"};
-    const json::Doc d(load_file(dir + "/settings.json"));
+    const json::Doc d(utf8(load_file(dir + "/settings.json")));
     const auto number = [&](const char *name, int &to, int most) { yyjson_val *v = yyjson_obj_get(d.root(), name); if (yyjson_is_int(v)) to = std::clamp(int(yyjson_get_int(v)), 0, most); };
     const auto yes_no = [&](const char *name, bool &to) { yyjson_val *v = yyjson_obj_get(d.root(), name); if (yyjson_is_bool(v)) to = yyjson_get_bool(v); };
     number("volume", volume, 100);
@@ -197,7 +226,10 @@ void add_related(const Track &track) { // endless radio: the last song is playin
         if (!plays_last() || queue[current].id != track.id) return; // seeking is fine, another song is not
         std::set<std::string> have;
         for (auto &t : queue) have.insert(t.id);
-        for (auto &t : more) if (queue.size() < kQueueMax && have.insert(t.id).second) { queue.push_back(t); if (shuffle) order.push_back(queue.size() - 1); added++; }
+        std::vector<Track> fresh;
+        for (auto &t : more) if (have.insert(t.id).second) fresh.push_back(t);
+        make_room(fresh.size(), false);
+        for (auto &t : fresh) if (queue.size() < kQueueMax) { queue.push_back(t); if (shuffle) order.push_back(queue.size() - 1); added++; }
         if (added) queue_rev++;
         else if (!more.empty()) radio_none = radio_key(track); // without an answer it is tried again
     }
@@ -440,6 +472,7 @@ unsigned play(const std::vector<Track> &tracks, const std::string &name, size_t 
         std::lock_guard<std::mutex> l(m);
         if (tracks.empty()) return 0;
         token = ++list_token;
+        dropped.clear();
         queue.assign(tracks.begin(), tracks.begin() + long(std::min(tracks.size(), kQueueMax)));
         if (shuffled) { shuffle = true; index = std::uniform_int_distribution<size_t>(0, queue.size() - 1)(rng); }
         jump(std::min(index, queue.size() - 1));
@@ -460,7 +493,7 @@ bool extend(unsigned token, const std::vector<Track> &tracks) {
         std::set<std::string> have;
         for (auto &t : queue) have.insert(t.id);
         for (auto &t : tracks) {
-            if (queue.size() >= kQueueMax || !have.insert(t.id).second) continue;
+            if (queue.size() >= kQueueMax || dropped.count(t.id) || !have.insert(t.id).second) continue;
             queue.push_back(t);
             if (!shuffle) continue;
             const size_t from = size_t(std::find(order.begin(), order.end(), current) - order.begin()) + 1; // somewhere after the current song
@@ -473,10 +506,10 @@ bool extend(unsigned token, const std::vector<Track> &tracks) {
 }
 std::vector<Track> history() { std::lock_guard<std::mutex> l(m); return recent; }
 std::string queue_page() { std::lock_guard<std::mutex> l(m); return "{\"rev\":" + std::to_string(queue_rev) + ",\"tracks\":" + queue_json() + "}"; }
-void add(const Track &track, Where where) {
+bool add(const Track &track, Where where) {
     {
         std::lock_guard<std::mutex> l(m);
-        if (queue.size() >= kQueueMax) return;
+        if (!make_room(1, where != Where::end)) return false;
         const bool empty = queue.empty();
         if (empty) { current = 0; order.clear(); list_name.clear(); }
         size_t at = where == Where::end || empty ? queue.size() : current + 1;
@@ -491,6 +524,7 @@ void add(const Track &track, Where where) {
         queue_rev++;
     }
     save(true);
+    return true;
 }
 static void like_current() { // in the background: YouTube can take a while
     Track t;
@@ -503,23 +537,13 @@ static void like_current() { // in the background: YouTube can take a while
         if (!ok) { std::lock_guard<std::mutex> l(m); error = why; }
     }).detach();
 }
-static void remove_track(size_t at) { // under m
-    const bool playing = at == current;
-    if (shuffle) order_pos();
-    queue.erase(queue.begin() + long(at));
-    order.erase(std::remove(order.begin(), order.end(), at), order.end());
-    for (size_t &k : order) if (k > at) k--;
-    if (current > at) current--;
-    if (current >= queue.size()) { current = 0; if (playing) paused = true; }
-    if (playing) { seek_id.clear(); played = 0; interrupt(); }
-    queue_rev++;
-}
 static void clear_queue() { // under m
     queue.clear();
     order.clear();
     current = 0;
     list_name.clear();
     list_token++;
+    dropped.clear();
     seek_id.clear();
     played = 0;
     length_s = 0;

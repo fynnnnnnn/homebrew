@@ -28,6 +28,7 @@ static const LangRow LANG_TABLE[] = {
     {"No results", "Sin resultados", "Nenhum resultado", "Aucun résultat", "Nessun risultato", "Brak wyników", "Sonuç yok"},
     {"Nothing here right now", "Aquí no hay nada por ahora", "Não há nada aqui no momento", "Rien ici pour le moment", "Qui non c’è nulla per ora", "Na razie nic tu nie ma", "Şu anda burada bir şey yok"},
     {"On your phone: ", "En tu móvil: ", "No seu celular: ", "Sur votre téléphone : ", "Sul telefono: ", "Na telefonie: ", "Telefonunda: "},
+    {"Only the first 2000 songs are loaded", "Solo se cargan las primeras 2000 canciones", "Só as primeiras 2000 músicas são carregadas", "Seuls les 2000 premiers titres sont chargés", "Vengono caricati solo i primi 2000 brani", "Wczytywanych jest tylko pierwszych 2000 utworów", "Yalnızca ilk 2000 şarkı yüklenir"},
     {"Open", "Abrir", "Abrir", "Ouvrir", "Apri", "Otwórz", "Aç"},
     {"Paused", "En pausa", "Pausado", "En pause", "In pausa", "Wstrzymano", "Duraklatıldı"},
     {"Playing", "Reproduciendo", "Tocando", "Lecture en cours", "In riproduzione", "Odtwarzanie", "Çalıyor"},
