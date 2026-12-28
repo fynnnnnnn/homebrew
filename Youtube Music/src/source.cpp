@@ -24,7 +24,8 @@ namespace {
 constexpr size_t kPiece = 1024 * 1024;       // asked for at once
 constexpr size_t kLargest = 160 * kPiece;    // 6 hours at the lowest bitrate
 constexpr size_t kComfortable = 48 * kPiece; // up to here the best quality, above it the smallest file
-constexpr long long kStreamFrom = 8 * (long long)kPiece; // about 8 minutes: from here on a song is streamed
+constexpr size_t kFirst = 256 * 1024;       // start with a short buffer, then use full pieces
+constexpr size_t kWhole = 8 * kPiece;       // accept a whole song if the server ignores the range
 // Of a streamed recording only a part is held, about 24 MB: the pieces up to kAhead after the reading point are fetched,
 // and beyond kHeld the ones farthest from it go.
 constexpr size_t kAhead = 12, kHeld = 24;
@@ -105,7 +106,7 @@ std::string playable_url(const yt::Format &f, const std::string &player_js, yt::
 
 std::string track_json(const Track &t) { return "[" + json_quote(t.id) + "," + json_quote(t.title) + "," + json_quote(t.artist) + "," + json_quote(t.length) + "]"; }
 
-// ---------------------------------------------------------------- long recordings, in pieces
+// ---------------------------------------------------------------- recordings in pieces
 struct Remote {
     std::string url, id; // url: only the fetcher uses it once it runs
     int itag = 0;
@@ -121,11 +122,13 @@ struct Remote {
 namespace {
 bool broke_off(long status) { return status == 0 || status == 206; }
 
-bool fetch_piece(const std::string &url, int64_t size, size_t k, std::vector<unsigned char> &out, long &status) {
-    const int64_t first = int64_t(k * kPiece), last = std::min(first + int64_t(kPiece), size) - 1;
-    out.clear();
-    Transfer t{out, kPiece, nullptr};
-    return get_range(url, first, last, t, status) == CURLE_OK && status == 206 && int64_t(out.size()) == last - first + 1;
+size_t piece_at(size_t pos) { return pos < kFirst ? 0 : 1 + (pos - kFirst) / kPiece; }
+size_t piece_start(size_t k) { return k ? kFirst + (k - 1) * kPiece : 0; }
+
+bool fetch_piece(const std::shared_ptr<Remote> &r, size_t k, std::vector<unsigned char> &out, long &status) {
+    const size_t first = piece_start(k), end = std::min(piece_start(k + 1), size_t(r->size));
+    Transfer t{out, end - first, [&] { return r.use_count() == 1; }};
+    return get_range(r->url, first, end - 1, t, status) == CURLE_OK && status == 206 && out.size() == end - first;
 }
 // YouTube can refuse a link after its first piece. A fresh one for the same file: same format and size, so the pieces
 // stay where they were. Empty when YouTube gives none.
@@ -174,15 +177,17 @@ void fetcher(std::shared_ptr<Remote> r) {
         }
         std::vector<unsigned char> got;
         long status = 0;
-        if (fetch_piece(r->url, r->size, k, got, status)) {
+        if (fetch_piece(r, k, got, status)) {
             failures = 0;
             std::lock_guard<std::mutex> l(r->m);
             r->piece[k] = std::move(got);
             held++;
             drop_far_pieces(*r, held);
             r->changed.notify_all();
+            if (held == count) return;
             continue;
         }
+        if (r.use_count() == 1) return;
         if (status == 403 && fresh < 3) {
             fresh++;
             const std::string url = fresh_url(*r);
@@ -205,7 +210,7 @@ int64_t remote_size(Remote &r) { return r.size; }
 int remote_retry(Remote &r) { std::lock_guard<std::mutex> l(r.m); return r.retry; }
 int remote_read(Remote &r, int64_t pos, uint8_t *out, int n, const std::function<bool()> &stop) {
     if (pos >= r.size) return 0;
-    const size_t k = size_t(pos) / kPiece, offset = size_t(pos) % kPiece;
+    const size_t k = piece_at(size_t(pos)), offset = size_t(pos) - piece_start(k);
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     std::unique_lock<std::mutex> l(r.m);
     if (r.want != k) { r.want = k; r.changed.notify_all(); }
@@ -245,15 +250,25 @@ struct Attempt { // one song, going through YouTube's answers and formats
     }
     // The first piece shows whether the link works
     bool stream(const std::string &url, const yt::Format &f, const char *client) {
+        const size_t size = size_t(f.content_length);
+        std::vector<unsigned char> first;
+        Transfer t{first, size <= kWhole ? size : kFirst, stop};
+        const CURLcode rc = get_range(url, 0, kFirst - 1, t, status);
+        if (stop()) return false;
+        if (rc == CURLE_OK && status == 200 && first.size() == size) {
+            song.bytes = std::move(first);
+            return true;
+        }
+        const bool ok = rc == CURLE_OK && status == 206 && first.size() == kFirst;
+        yt::log::line("stream client=%s itag=%d http=%ld size=%lld first=%zu%s", client, f.itag, status, f.content_length, first.size(), ok ? "" : ": first piece failed");
+        if (!ok) return failed("YouTube audio HTTP " + std::to_string(status), broke_off(status));
         auto r = std::make_shared<Remote>();
         r->url = url;
         r->id = song.track.id;
         r->itag = f.itag;
         r->size = f.content_length;
-        r->piece.resize((size_t(f.content_length) + kPiece - 1) / kPiece);
-        const bool ok = fetch_piece(url, r->size, 0, r->piece[0], status);
-        yt::log::line("stream client=%s itag=%d http=%ld size=%lld (%zu pieces)%s", client, f.itag, status, f.content_length, r->piece.size(), ok ? "" : ": first piece failed");
-        if (!ok) return failed("YouTube audio HTTP " + std::to_string(status), broke_off(status));
+        r->piece.resize(piece_at(size - 1) + 1);
+        r->piece[0] = std::move(first);
         song.remote = r;
         std::thread(fetcher, r).detach();
         return true;
@@ -285,7 +300,7 @@ struct Attempt { // one song, going through YouTube's answers and formats
             if (stop()) return false;
             const std::string url = playable_url(f, v.player_js_url, d, song.error);
             if (url.empty()) continue;
-            if (f.content_length > kStreamFrom ? stream(url, f, v.client.c_str()) : download(url, f, v.client.c_str())) {
+            if (f.content_length > (long long)kFirst ? stream(url, f, v.client.c_str()) : download(url, f, v.client.c_str())) {
                 if (!v.title.empty()) song.track.title = v.title;
                 if (song.track.artist.empty()) song.track.artist = artist_name(v.author);
                 song.length_s = v.length_s;
@@ -371,6 +386,9 @@ bool source_playlist(const std::string &id, std::string &name, std::string &erro
     if (tracks.empty()) error = L("Die Playlist ist leer, privat oder YouTube hat sie nicht geliefert", "The playlist is empty, private, or YouTube did not return it");
     return !tracks.empty();
 }
+bool music_channel(const std::string &name) {
+    return name.ends_with(" - Topic") || name.ends_with("VEVO");
+}
 std::vector<Found> source_search(const std::string &query, std::string &error) {
     std::vector<Found> out;
     std::vector<std::string> tokens{account_token()}; // signed in first, then anonymously
@@ -383,7 +401,7 @@ std::vector<Found> source_search(const std::string &query, std::string &error) {
         if (!y.search(query, &found)) { error = found.error.empty() ? L("YouTube hat nicht auf die Suche geantwortet", "YouTube did not answer the search") : found.error; continue; }
         std::set<std::string> seen;
         for (auto &item : found.items) {
-            if (item.video_id.size() != 11 || item.live || item.length_s > 1200 || !seen.insert(item.video_id).second) continue;
+            if (item.video_id.size() != 11 || item.live || item.length_s > 1200 || !music_channel(item.author) || !seen.insert(item.video_id).second) continue;
             out.push_back({item.video_id, item.title, artist_name(item.author), item.thumbnail_url});
             if (out.size() >= 20) break;
         }
@@ -402,7 +420,7 @@ std::vector<Track> source_related(const std::string &id) {
     if (!y.related(id, &next)) { yt::log::line("related: %s", next.error.c_str()); return out; }
     std::set<std::string> seen{id};
     for (auto &item : next.items) {
-        if (item.video_id.size() != 11 || item.live || item.length_s < 60 || item.length_s > 12 * 60 || !seen.insert(item.video_id).second) continue;
+        if (item.video_id.size() != 11 || item.live || item.length_s < 60 || item.length_s > 12 * 60 || !music_channel(item.author) || !seen.insert(item.video_id).second) continue;
         out.push_back({item.video_id, item.title, artist_name(item.author)});
         if (out.size() >= 25) break;
     }

@@ -4,7 +4,7 @@
 #include "web.h"
 #include <string>
 
-constexpr const char *kVersion = "1.6.5";
+constexpr const char *kVersion = "1.6.6";
 constexpr int kHttpPort = 9301;
 
 void api_start(const std::string &data_dir);            // also loads the language chosen in the settings
