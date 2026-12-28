@@ -42,10 +42,6 @@ the text under *Settings → Audio output*.
 The sound comes from a small helper inside `SceShellUI`, so save your game before the first start on another firmware.
 The helper stays loaded until the console restarts, and the next start of YT Music uses it again.
 
-### Not tested yet
-
-The faster start and the video filter in 1.6.6 have only been checked on a PC. A console test is still pending.
-
 ## Start
 
 1. Install and launch **YT Music** in Payload Manager (see the [main README](../README.md)), or send the file yourself:
