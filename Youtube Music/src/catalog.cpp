@@ -70,20 +70,32 @@ void target(yyjson_val *nav, Item &it) {
     else if (yyjson_val *w = yyjson_obj_get(nav, "watchEndpoint")) { it.id = str(yyjson_obj_get(w, "videoId")); it.type = it.id.size() == 11 ? "song" : ""; }
     else if (yyjson_val *p = yyjson_obj_get(nav, "watchPlaylistEndpoint")) { it.id = str(yyjson_obj_get(p, "playlistId")); it.type = it.id.empty() ? "" : "playlist"; }
 }
+// Music pages also carry user videos and podcasts. Some older replies omit the type.
+// Only trust unmarked items on music pages or when the TV feed identifies a music channel.
+bool music_video(yyjson_val *nav, bool unmarked) {
+    const std::string type = str(at(nav, {"watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"}));
+    if (type.empty()) return unmarked;
+    return type == "MUSIC_VIDEO_TYPE_ATV" || type == "MUSIC_VIDEO_TYPE_OMV" || type == "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC";
+}
 Item card(yyjson_val *v) { // musicTwoRowItemRenderer
     Item it;
-    target(yyjson_obj_get(v, "navigationEndpoint"), it);
+    yyjson_val *nav = yyjson_obj_get(v, "navigationEndpoint");
+    target(nav, it);
+    if (it.type == "song" && !music_video(nav, true)) return {};
     it.title = text(yyjson_obj_get(v, "title"));
     it.sub = text(yyjson_obj_get(v, "subtitle"));
     it.thumb = image(yyjson_obj_get(v, "thumbnailRenderer"), 220);
     return it;
 }
-Item row(yyjson_val *v) { // musicResponsiveListItemRenderer: a song, otherwise an album, artist or playlist
+Item row(yyjson_val *v, bool in_list = false) { // keep the contents of a playlist the user opened
     Item it;
+    yyjson_val *play = at(v, {"overlay", "musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer", "playNavigationEndpoint"});
+    yyjson_val *nav = yyjson_obj_get(v, "navigationEndpoint");
     it.id = str(at(v, {"playlistItemData", "videoId"}));
-    if (it.id.empty()) it.id = str(at(v, {"overlay", "musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer", "playNavigationEndpoint", "watchEndpoint", "videoId"}));
-    if (yyjson_obj_get(v, "navigationEndpoint")) target(yyjson_obj_get(v, "navigationEndpoint"), it);
+    if (it.id.empty()) it.id = str(at(play, {"watchEndpoint", "videoId"}));
+    if (nav) target(nav, it);
     else it.type = it.id.size() == 11 ? "song" : "";
+    if (!in_list && it.type == "song" && (!music_video(nav, true) || !music_video(play, true))) return {};
     yyjson_val *cols = yyjson_obj_get(v, "flexColumns");
     it.title = text(at(yyjson_arr_get(cols, 0), {"musicResponsiveListItemFlexColumnRenderer", "text"}));
     size_t i, n;
@@ -108,6 +120,14 @@ Item tile(yyjson_val *v) { // tileRenderer of the TV client
         if (!list.empty()) { it.type = "playlist"; it.id = list; }
     }
     yyjson_val *md = at(v, {"metadata", "tileMetadataRenderer"});
+    // The signed-in TV feed can include ordinary videos from YouTube watch history.
+    // Check the main target only. A mix can also have a videoId for its first song.
+    if (it.type == "song") {
+        yyjson_val *line = yyjson_arr_get_first(yyjson_obj_get(md, "lines"));
+        yyjson_val *part = yyjson_arr_get_first(at(line, {"lineRenderer", "items"}));
+        const auto channel = text(at(part, {"lineItemRenderer", "text"}));
+        if (!music_video(yyjson_obj_get(v, "onSelectCommand"), music_channel(channel))) return {};
+    }
     it.title = text(yyjson_obj_get(md, "title"));
     size_t i, n, j, k;
     yyjson_val *line, *part;
@@ -275,7 +295,7 @@ std::map<std::string, std::shared_ptr<List>> lists;
 void add_rows(yyjson_val *root, List &l, std::set<std::string> &seen, const std::string &artist) {
     std::lock_guard<std::mutex> g(l.m);
     for (auto &e : all(root, {"musicResponsiveListItemRenderer"})) {
-        const Item it = row(e.second);
+        const Item it = row(e.second, true);
         if (it.type != "song" || !seen.insert(it.id).second) continue;
         if (l.tracks.size() >= kListMax) { l.cut = true; return; }
         l.tracks.push_back({it.id, it.title, it.sub.empty() ? artist : it.sub, it.len});
@@ -470,7 +490,7 @@ std::vector<Track> catalog_radio(const std::string &id) {
     std::set<std::string> seen{id};
     if (r.http_ok() && d.root()) for (auto &e : all(d.root(), {"playlistPanelVideoRenderer"})) {
         const std::string v = str(yyjson_obj_get(e.second, "videoId")), title = text(yyjson_obj_get(e.second, "title"));
-        if (v.size() != 11 || title.empty() || !seen.insert(v).second) continue;
+        if (v.size() != 11 || title.empty() || !music_video(yyjson_obj_get(e.second, "navigationEndpoint"), true) || !seen.insert(v).second) continue;
         std::string by = text(yyjson_obj_get(e.second, "longBylineText")); // "artist . album . year"
         by = by.substr(0, by.find(" \xe2\x80\xa2 "));
         out.push_back({v, title, by, text(yyjson_obj_get(e.second, "lengthText"))});

@@ -13,6 +13,7 @@ The covers and titles in the picture belong to their owners.
 
 - Home, Explore, Library, albums, artists, playlists and search in the layout of YouTube Music
 - Queue, shuffle, repeat, seeking, volume, and an endless radio with similar songs
+- Songs can start while the rest of the audio loads in the background
 - Add songs to your playlists, and play albums and playlists straight from their cover
 - Every artist name on a song leads to the artist
 - Volume in steps of 1 % with the arrow keys or the mouse wheel while the pointer is on the slider
@@ -74,6 +75,7 @@ Your YouTube account and playlists stay as they are; to end the app's access to 
 | The search finds nothing | The app asks your router for YouTube's addresses, because a jailbreak DNS often blocks them. It finds the router by itself; if that fails, write its address into `/data/ytmusic/dns.txt`. The PS5's own DNS setting stays as it is |
 | "No audio output" | Note the message, and get `/data/ytmusic/ytmusic.log` and `/data/ytmusic/shell/worker.log` over FTP |
 | Fewer liked songs than on YouTube | YouTube leaves some liked entries out, for example unavailable ones. Lists are loaded up to 2,000 songs; the page says so when one is longer |
+| A song is missing from Home, search or radio | The app filters out ordinary YouTube videos. This can hide music uploaded by users or songs without music details. Playlists you open keep their entries |
 
 About the account: this is an unofficial client, and signing in gives it full access to your YouTube account, so use a second
 account if you want to be safe. The sign-in is stored on the console in `/data/ytmusic/auth.json`, always encrypted for this
