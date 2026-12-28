@@ -41,7 +41,7 @@ checksum in `SHA256SUMS`.
 | Payload | Newest version | Download | All versions |
 |---|---|---|---|
 | Screensaver | [v1.2.0](https://github.com/fynnnnnnn/homebrew/releases/tag/screensaver-v1.2.0) | [`screensaver_v1.2.0.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/screensaver-v1.2.0/screensaver_v1.2.0.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=screensaver) |
-| YT Music | [v1.6.4](https://github.com/fynnnnnnn/homebrew/releases/tag/ytmusic-v1.6.4) | [`ytmusic_v1.6.4.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/ytmusic-v1.6.4/ytmusic_v1.6.4.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=ytmusic) |
+| YT Music | [v1.6.5](https://github.com/fynnnnnnn/homebrew/releases/tag/ytmusic-v1.6.5) | [`ytmusic_v1.6.5.elf`](https://github.com/fynnnnnnn/homebrew/releases/download/ytmusic-v1.6.5/ytmusic_v1.6.5.elf) | [Show](https://github.com/fynnnnnnn/homebrew/releases?q=ytmusic) |
 <!-- /releases -->
 
 GitHub marks only one release of the whole repository as "Latest". The newest version of each payload is in this table.
